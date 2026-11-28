@@ -14,9 +14,9 @@ export interface SpecData {
   tiltLevel1kDb: number;
 }
 
-interface Colors { line: string; soft: string; accent: string; axis: string; guide: string; text: string }
+export interface Colors { line: string; soft: string; accent: string; axis: string; guide: string; text: string }
 
-function colors(): Colors {
+export function colors(): Colors {
   const s = getComputedStyle(document.documentElement);
   const g = (n: string) => s.getPropertyValue(n).trim();
   return { line: g("--plot-line"), soft: g("--plot-soft"), accent: g("--plot-accent"), axis: g("--plot-axis"), guide: g("--plot-guide"), text: g("--text") };
@@ -33,8 +33,8 @@ export function fitCanvas(c: HTMLCanvasElement): CanvasRenderingContext2D {
   return ctx;
 }
 
-const PAD = { l: 44, r: 12, t: 10, b: 24 };
-const FONT = '11px "Hiragino Sans","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif';
+export const PAD = { l: 44, r: 12, t: 10, b: 24 };
+export const FONT = '11px "Hiragino Sans","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif';
 
 export function drawWave(c: HTMLCanvasElement, d: WaveData): void {
   const ctx = fitCanvas(c);
@@ -125,7 +125,7 @@ export function drawSpectrum(c: HTMLCanvasElement, d: SpecData): void {
   }
 }
 
-function niceTicks(lo: number, hi: number, count: number): number[] {
+export function niceTicks(lo: number, hi: number, count: number): number[] {
   const span = hi - lo || 1, raw = span / count;
   const mag = Math.pow(10, Math.floor(Math.log10(raw)));
   const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
@@ -133,7 +133,7 @@ function niceTicks(lo: number, hi: number, count: number): number[] {
   for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(Math.abs(v) < 1e-12 ? 0 : v);
   return out;
 }
-const fmtTick = (v: number) => (Math.abs(v) >= 10 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(1) : v.toFixed(2));
+export const fmtTick = (v: number) => (Math.abs(v) >= 10 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(1) : v.toFixed(2));
 
 export interface TractData { lengthCm: number; oralRatio: number; nasalScale: number }
 

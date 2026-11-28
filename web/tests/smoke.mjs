@@ -42,11 +42,19 @@ try {
   const info = await page.textContent("#e-list-info");
   if (!/145 行/.test(info ?? "")) fail(`built-in list not read: "${info}"`);
 
-  for (const [view, title] of [["voice", "声質エディタ"], ["geometry", "骨格エディタ"], ["export", "音源の書き出し"]]) {
+  for (const [view, title] of [["voice", "声質エディタ"], ["geometry", "骨格エディタ"], ["scrub", "スクラブ・プレビュー"], ["export", "音源の書き出し"]]) {
     await page.click(`.nav-item[data-view="${view}"]`);
     const got = await page.textContent("#title");
     if (got !== title) fail(`view ${view}: title "${got}", expected "${title}"`);
   }
+
+  // Scrub view: a voiceless plosive must close the tract once and move the tongue.
+  await page.click('.nav-item[data-view="scrub"]');
+  await page.click(".chip >> text=k 破裂");
+  await page.waitForFunction(() => /閉鎖 \d+ 回/.test(document.querySelector("#s-controls .status[role=status]")?.textContent ?? ""), null, { timeout: 120000 });
+  const scrubStatus = await page.textContent("#s-controls .status[role=status]");
+  if (!/閉鎖 1 回/.test(scrubStatus ?? "")) fail(`scrub: expected one closure, got "${scrubStatus}"`);
+  await page.click('.nav-item[data-view="export"]');
 
   await page.evaluate(() => {
     const ta = document.getElementById("e-list");

@@ -197,6 +197,15 @@ impl Engine {
         Ok(Engine { speaker, editor })
     }
 
+    /// Renders a line to look at: audio, traces (smallest cross-section, glottis, ...) and the
+    /// sagittal contours of every 400 Hz step. Takes as long as the audio lasts or more.
+    pub fn preview(&self, line_text: &str, config: &BatchConfig) -> Result<Preview, JsError> {
+        let morae = vt2umora_core::kana::split_morae(line_text).map_err(|e| JsError::new(&e.to_string()))?;
+        let inner = batch::render_preview(&self.speaker, &self.editor, &morae, &config.inner).map_err(|e| JsError::new(&e))?;
+        let labels = morae.iter().map(|m| m.kana.clone()).collect();
+        Ok(Preview { inner, labels })
+    }
+
     /// Renders one line of a list (text of the line, `index` = position among the readable
     /// lines, which also numbers the WAV file).
     pub fn render_line(&self, line_text: &str, index: usize, config: &BatchConfig) -> Result<RenderedLine, JsError> {
@@ -274,4 +283,74 @@ impl Assembler {
     pub fn oto_text(&self) -> String { self.built.as_ref().map(|b| b.oto_text.clone()).unwrap_or_default() }
     /// Lines that could not be rendered, one per entry.
     pub fn errors(&self) -> Vec<String> { self.built.as_ref().map(|b| b.report.errors.clone()).unwrap_or_default() }
+}
+
+/// Area (cm^2) below which the tract counts as closed.
+#[wasm_bindgen]
+pub fn closure_area_cm2() -> f64 {
+    vt2umora_core::oto::CLOSURE_AREA_CM2
+}
+
+/// A line rendered for the scrub view.
+#[wasm_bindgen]
+pub struct Preview {
+    inner: batch::Preview,
+    labels: Vec<String>,
+}
+
+fn flat(points: &[vt2umora_core::geom::P2]) -> Vec<f64> {
+    points.iter().flat_map(|p| [p.x, p.y]).collect()
+}
+
+#[wasm_bindgen]
+impl Preview {
+    #[wasm_bindgen(getter)]
+    pub fn sample_rate(&self) -> f64 { self.inner.rendered.sample_rate }
+    #[wasm_bindgen(getter)]
+    pub fn duration_s(&self) -> f64 { self.inner.rendered.audio.len() as f64 / self.inner.rendered.sample_rate }
+    /// The audio (mono, -1..1) for playback.
+    pub fn audio(&self) -> Vec<f32> { self.inner.rendered.audio.iter().map(|v| *v as f32).collect() }
+
+    // sagittal frames (one per 400 Hz step)
+    #[wasm_bindgen(getter)]
+    pub fn frame_count(&self) -> usize { self.inner.rendered.frames.len() }
+    pub fn frame_times(&self) -> Vec<f64> { self.inner.rendered.frames.iter().map(|f| f.t_s).collect() }
+    /// Contours as x0, y0, x1, y1, ... in cm.
+    pub fn frame_tongue(&self, i: usize) -> Vec<f64> { flat(&self.inner.rendered.frames[i].tongue) }
+    pub fn frame_upper(&self, i: usize) -> Vec<f64> { flat(&self.inner.rendered.frames[i].upper) }
+    pub fn frame_lower(&self, i: usize) -> Vec<f64> { flat(&self.inner.rendered.frames[i].lower) }
+    /// Indices into the tongue contour of the points that touch the palate or the teeth.
+    pub fn frame_contact(&self, i: usize) -> Vec<u32> { self.inner.rendered.frames[i].contact.iter().map(|k| *k as u32).collect() }
+    /// Smallest distance between the tongue and the upper outline (cm).
+    pub fn frame_gap(&self, i: usize) -> f64 { self.inner.rendered.frames[i].tongue_palate_gap_cm }
+    /// `[min x, min y, max x, max y]` over all contours of all frames (cm).
+    pub fn bounds(&self) -> Vec<f64> {
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for f in &self.inner.rendered.frames {
+            for p in f.tongue.iter().chain(&f.upper).chain(&f.lower) {
+                x0 = x0.min(p.x); y0 = y0.min(p.y); x1 = x1.max(p.x); y1 = y1.max(p.y);
+            }
+        }
+        vec![x0, y0, x1, y1]
+    }
+
+    // traces (about every millisecond)
+    pub fn trace_times(&self) -> Vec<f64> { self.inner.rendered.traces.iter().map(|t| t.t_s).collect() }
+    /// Narrowest cross-section of the supraglottal tract (cm^2).
+    pub fn trace_min_area(&self) -> Vec<f64> { self.inner.rendered.traces.iter().map(|t| t.min_area_cm2).collect() }
+    /// Opening of the glottis (cm^2).
+    pub fn trace_glottal_area(&self) -> Vec<f64> { self.inner.rendered.traces.iter().map(|t| t.glottal_area_cm2).collect() }
+    /// Vibration amplitude of the vocal folds (cm): 0 = no voicing.
+    pub fn trace_glottal_amplitude(&self) -> Vec<f64> { self.inner.rendered.traces.iter().map(|t| t.glottal_amplitude_cm).collect() }
+    pub fn trace_pressure(&self) -> Vec<f64> { self.inner.rendered.traces.iter().map(|t| t.lung_pressure_dpa).collect() }
+
+    // the morae
+    #[wasm_bindgen(getter)]
+    pub fn mora_count(&self) -> usize { self.labels.len() }
+    pub fn mora_label(&self, k: usize) -> String { self.labels[k].clone() }
+    /// Symbol of the consonant as realised (a moraic ん shows as n, m, ng or N).
+    pub fn mora_consonant(&self, k: usize) -> String { self.inner.items[k].consonant.symbol.to_string() }
+    pub fn mora_start(&self, k: usize) -> f64 { self.inner.slots[k].start }
+    pub fn mora_consonant_end(&self, k: usize) -> f64 { self.inner.slots[k].consonant_end }
+    pub fn mora_end(&self, k: usize) -> f64 { self.inner.slots[k].end }
 }

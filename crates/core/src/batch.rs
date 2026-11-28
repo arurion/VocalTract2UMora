@@ -109,18 +109,40 @@ pub fn context_of(morae: &[Mora], k: usize) -> (Context, Option<usize>) {
     else { (Context::Vowel(p.vowel), Some(k - 1)) }
 }
 
-/// Renders one recording (a run of morae spoken in one breath) and derives its oto entries.
-pub fn render_line(sp: &Speaker, editor: &ConsonantEditor, index: usize, morae: &[Mora], opts: &BatchOptions) -> Result<LineResult, String> {
+/// The consonant of every mora of a line (a moraic ん takes its articulation from the next mora).
+pub fn build_items(morae: &[Mora]) -> Result<Vec<MoraItem>, String> {
     let table = consonant_table();
     let mut items = vec![];
     for (k, m) in morae.iter().enumerate() {
-        // A moraic nasal ん takes its articulation from the next mora.
         let moraic = m.consonant == "N";
         let symbol = if moraic { moraic_nasal_symbol(morae.get(k + 1).map(|n| n.consonant)) } else { m.consonant };
         let spec = table.iter().find(|c| c.symbol == symbol).ok_or_else(|| format!("子音 {} は未対応です", m.consonant))?;
         items.push(MoraItem { consonant: spec.clone(), vowel: m.vowel.to_string(), palatalised: m.palatalised, moraic });
     }
     if items.is_empty() { return Err("モーラがありません".to_string()); }
+    Ok(items)
+}
+
+/// A line rendered for looking at: audio, traces and one sagittal frame per 400 Hz step, and
+/// where each mora lies.
+pub struct Preview {
+    pub rendered: crate::render::Rendered,
+    pub slots: Vec<crate::mora::Slot>,
+    pub items: Vec<MoraItem>,
+}
+
+/// Renders a line with the geometry recorded (exact geometry step, no level normalisation).
+pub fn render_preview(sp: &Speaker, editor: &ConsonantEditor, morae: &[Mora], opts: &BatchOptions) -> Result<Preview, String> {
+    let items = build_items(morae)?;
+    let (score, slots, _total) = build_sequence(&items, &opts.mora);
+    let ropts = RenderOptions { sample_rate: opts.sample_rate, noise_seed: opts.noise_seed, record_geometry: true, geometry_stride: 1, ..RenderOptions::default() };
+    let rendered = render_score(sp, editor, &score, &ropts);
+    Ok(Preview { rendered, slots, items })
+}
+
+/// Renders one recording (a run of morae spoken in one breath) and derives its oto entries.
+pub fn render_line(sp: &Speaker, editor: &ConsonantEditor, index: usize, morae: &[Mora], opts: &BatchOptions) -> Result<LineResult, String> {
+    let items = build_items(morae)?;
     let (score, slots, total) = build_sequence(&items, &opts.mora);
     let ropts = RenderOptions { sample_rate: opts.sample_rate, noise_seed: opts.noise_seed + index as u64, geometry_stride: opts.geometry_stride, ..RenderOptions::default() };
     let r = render_score(sp, editor, &score, &ropts);

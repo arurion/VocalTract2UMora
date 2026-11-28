@@ -100,6 +100,45 @@
           </div>
           <div class="controls" id="e-controls"></div>
         </section>
+
+        <section class="editor" id="view-scrub" hidden>
+          <div class="plots">
+            <div class="plot" id="s-empty">
+              <div class="plot-head"><h2>矢状断面</h2></div>
+              <p class="status">右の「生成して見る」で、1 行を合成して調音の動きを表示します。</p>
+            </div>
+            <div class="plots" id="s-plots" hidden>
+              <div class="plot">
+                <div class="plot-head">
+                  <h2>矢状断面</h2>
+                  <div class="readout"><span>太い線: 舌の正中線 · 光る点: 口蓋や歯に触れている舌の点</span></div>
+                </div>
+                <canvas class="sag" id="s-sag" aria-label="舌と口蓋の矢状断面"></canvas>
+                <div class="transport">
+                  <button class="btn" id="s-play" type="button">再生</button>
+                  <span class="hint">スライダーかモーラの帯で時間を動かします</span>
+                </div>
+                <input id="s-slider" class="scrub" type="range" min="0" max="1000" value="0" aria-label="時間を動かす">
+                <div class="mora-band" id="s-band"></div>
+              </div>
+              <div class="plot">
+                <div class="plot-head">
+                  <h2>声道の最小断面積(cm²、対数軸)</h2>
+                  <div class="readout"><span>帯: 閉鎖している間(破線より下)</span></div>
+                </div>
+                <canvas class="graph" id="s-area" aria-label="声道の最小断面積の時間変化"></canvas>
+              </div>
+              <div class="plot">
+                <div class="plot-head">
+                  <h2>声門の開き(cm²、20 ミリ秒の平均)</h2>
+                  <div class="readout"><span>無声子音で開き、母音で狭まる</span></div>
+                </div>
+                <canvas class="graph" id="s-glottis" aria-label="声門の開きの時間変化"></canvas>
+              </div>
+            </div>
+          </div>
+          <div class="controls" id="s-controls"></div>
+        </section>
       </main>
     </div>
     <script type="module" src="./src/main.ts"></script>
