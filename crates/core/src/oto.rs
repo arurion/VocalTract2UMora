@@ -87,7 +87,7 @@ fn envelope(audio: &[f64], fs: f64) -> Vec<f64> {
     env
 }
 
-const CLOSURE_AREA_CM2: f64 = 0.05;
+pub const CLOSURE_AREA_CM2: f64 = 0.05;
 
 /// Finds the events of a rendered mora from the traces and the audio.
 pub fn detect_events(r: &Rendered, timing: &MoraTiming, manner: Manner, voiced: bool) -> OtoEvents {

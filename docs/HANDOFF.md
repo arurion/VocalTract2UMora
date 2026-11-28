@@ -84,7 +84,7 @@
 - **未実装**: 語尾の `a R`、CVVC の `- か` 系、リストの形式からの自動判別(今は呼び出し側が `OtoStyle` を選ぶ)。
 
 ### b. Wasm API と UI
-**書き出し(⑤)は実装・実機検証済み。子音エディタ(③)とスクラブ(④)が残り。**
+**書き出し(⑤)とスクラブ(④)は実装・実機検証済み。子音エディタ(③)が残り。**
 
 - **Wasm API**(`crates/wasm/src/lib.rs`): `Engine`(話者。空文字で同梱の JD3 を使う。`render_line(行, index, BatchConfig) -> RenderedLine`)、`BatchConfig`(形式 `single|vcv|cvvc`、f0、圧力、母音の長さ、ん・休符の長さ、サンプリング周波数、形状ストライド、ノイズ種)、`plan_list(text) -> ListPlan`(各行の読み取り結果とエラー)、`builtin_list()`、`new_assembler() -> Assembler`(`add_wav` / `add_entry` / `add_error` / `finish` / `zip` / `oto_text` / `errors`)。ワーカーが `RenderedLine` から wav と oto 値を取り出して `postMessage` で返し、メインスレッドの `Assembler` が重複排除と ZIP 化をする。SharedArrayBuffer は不要(各ワーカーが独立した Wasm インスタンス)で、Android の WebView 系ブラウザでも動く設計。
 - **Web**: `web/src/batch-worker.ts`(ワーカー)、`batch-runner.ts`(ワーカープール。動的割り当て、中止、進捗)、`batch-types.ts`、`export-view.ts`(画面)。画面: 形式(単独音/連続音/CVVC)、声(f0・母音の長さ)、速さ(標準/高精度/高速=形状ストライド 2/1/4、同時に生成する行数)、音源名、リスト(内蔵リスト/ファイル読み込み/直接編集、読めない行の指摘)、進捗(何行目・残り時間)、oto.ini プレビュー、ZIP ダウンロード。
@@ -95,7 +95,7 @@
 
 画面(サイドバーの「準備中」を埋める):
 1. **子音エディタ**(③): 子音を選び、/a/ /i/ /u/ の 3 基準形状を表示・編集、後続母音に応じた補間結果のプレビュー、口蓋化(き・け・拗音)の**手動上書きの保存/解除**、JSON の入出力。Wasm には `ConsonantEditor` の取得・上書きの API がまだ無い。
-2. **スクラブ・プレビュー**(④): 矢状断面(`GeometryFrame`: `tongue` 正中線、`upper`、`lower`、`contact`)のコマ送り、最小断面積グラフ・声門開口度(`glottal_area_cm2` / `glottal_amplitude_cm`)グラフ・舌口蓋接触のハイライト。
+2. **スクラブ・プレビュー**(④) — **実装済み**。`Engine::preview(行, BatchConfig) -> Preview`(音声、`TraceSample` 列、400 Hz の矢状断面フレーム、モーラの時刻)を `web/src/preview-worker.ts` で生成し(2 秒の音声に数秒)、`scrub-view.ts` / `scrub-plots.ts` が描く。矢状断面(上輪郭・下輪郭・舌の正中線、口蓋や歯に触れている点を光らせる)、スライダー+モーラの帯(子音部を塗り分け、クリックでシーク)、再生(Web Audio、再生位置に合わせて動く)、声道の最小断面積(対数軸、閉鎖の区間を帯で表示)、声門の開き(声帯 1 周期ごとの開閉を 20 ms 平均で均したもの)、いまの値(時刻・音・最小断面積・声門・舌と口蓋の隙間・接触点数)。無声破裂・摩擦・破擦の例をワンクリックで入れられる。確認済みの例: `_あかあ` で /k/ が 0.52〜0.60 秒に閉鎖(最小断面積 0)、閉鎖中に舌の接触 2 点、声門が開いて声帯は振動しない。`_あぱあ` の閉鎖は唇なので舌の接触は 0 点(正しい)。
 UI は §2 の方針に従うこと。
 
 ### c. 骨格エディタを調音モデルに繋ぐ
