@@ -197,6 +197,15 @@ impl Engine {
         Ok(Engine { speaker, editor })
     }
 
+    /// Applies the consonant editor's state (`ConsonantModel::state_text`): edited reference
+    /// shapes and hand-made targets. An empty text restores the defaults of the speaker file.
+    pub fn apply_consonant_state(&mut self, text: &str) -> Result<(), JsError> {
+        let mut fresh = ConsonantEditor::from_speaker(&self.speaker).ok_or_else(|| JsError::new("speaker file has no consonant shapes"))?;
+        fresh.apply_text(text).map_err(|e| JsError::new(&e))?;
+        self.editor = fresh;
+        Ok(())
+    }
+
     /// Renders a line to look at: audio, traces (smallest cross-section, glottis, ...) and the
     /// sagittal contours of every 400 Hz step. Takes as long as the audio lasts or more.
     pub fn preview(&self, line_text: &str, config: &BatchConfig) -> Result<Preview, JsError> {
@@ -353,4 +362,163 @@ impl Preview {
     pub fn mora_start(&self, k: usize) -> f64 { self.inner.slots[k].start }
     pub fn mora_consonant_end(&self, k: usize) -> f64 { self.inner.slots[k].consonant_end }
     pub fn mora_end(&self, k: usize) -> f64 { self.inner.slots[k].end }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Consonant phoneme editor: the three reference shapes of every consonant, the interpolation by
+// the position of the context vowel in the vowel triangle, and hand-made targets.
+// ---------------------------------------------------------------------------------------------
+
+type ParamArray = [f64; vt2umora_core::speaker::NUM_PARAMS];
+
+fn to_params(values: &[f64]) -> Result<ParamArray, JsError> {
+    let mut p: ParamArray = [0.0; vt2umora_core::speaker::NUM_PARAMS];
+    if values.len() != p.len() || values.iter().any(|v| !v.is_finite()) {
+        return Err(JsError::new(&format!("{} finite values are needed", p.len())));
+    }
+    p.copy_from_slice(values);
+    Ok(p)
+}
+
+/// A static vocal tract shape for looking at.
+#[wasm_bindgen]
+pub struct ShapeView {
+    frame: vt2umora_core::render::GeometryFrame,
+    min_area: f64,
+}
+
+#[wasm_bindgen]
+impl ShapeView {
+    pub fn tongue(&self) -> Vec<f64> { flat(&self.frame.tongue) }
+    pub fn upper(&self) -> Vec<f64> { flat(&self.frame.upper) }
+    pub fn lower(&self) -> Vec<f64> { flat(&self.frame.lower) }
+    pub fn contact(&self) -> Vec<u32> { self.frame.contact.iter().map(|k| *k as u32).collect() }
+    #[wasm_bindgen(getter)]
+    pub fn gap(&self) -> f64 { self.frame.tongue_palate_gap_cm }
+    /// Narrowest cross-section of the supraglottal tract (cm^2).
+    #[wasm_bindgen(getter)]
+    pub fn min_area(&self) -> f64 { self.min_area }
+}
+
+#[wasm_bindgen]
+pub struct ConsonantModel {
+    speaker: Speaker,
+    vt: vt2umora_core::vocal_tract::VocalTract,
+    defaults: ConsonantEditor,
+    editor: ConsonantEditor,
+}
+
+#[wasm_bindgen]
+impl ConsonantModel {
+    /// With `speaker_xml` empty the bundled speaker (JD3) is used.
+    #[wasm_bindgen(constructor)]
+    pub fn new(speaker_xml: &str) -> Result<ConsonantModel, JsError> {
+        let xml = if speaker_xml.trim().is_empty() { BUNDLED_SPEAKER } else { speaker_xml };
+        let speaker = Speaker::from_xml(xml).map_err(|e| JsError::new(&format!("speaker file: {e}")))?;
+        let defaults = ConsonantEditor::from_speaker(&speaker).ok_or_else(|| JsError::new("speaker file has no consonant shapes"))?;
+        let vt = vt2umora_core::vocal_tract::VocalTract::from_speaker(&speaker);
+        Ok(ConsonantModel { speaker, vt, editor: defaults.clone(), defaults })
+    }
+
+    // the 19 articulatory parameters
+    #[wasm_bindgen(getter)]
+    pub fn param_count(&self) -> usize { vt2umora_core::speaker::NUM_PARAMS }
+    pub fn param_name(&self, j: usize) -> String { self.speaker.params[j].name.clone() }
+    pub fn param_description(&self, j: usize) -> String { self.speaker.params[j].description.clone() }
+    pub fn param_unit(&self, j: usize) -> String { self.speaker.params[j].unit.clone() }
+    pub fn param_min(&self, j: usize) -> f64 { self.speaker.params[j].min }
+    pub fn param_max(&self, j: usize) -> f64 { self.speaker.params[j].max }
+
+    // consonants
+    #[wasm_bindgen(getter)]
+    pub fn consonant_count(&self) -> usize { self.editor.consonants.len() }
+    pub fn consonant_name(&self, i: usize) -> String { self.editor.consonants[i].name.clone() }
+    /// How many reference shapes and context vowels of consonant `i` were changed by hand.
+    pub fn edit_count(&self, i: usize) -> usize {
+        let def = &self.editor.consonants[i];
+        let d = &self.defaults.consonants[i];
+        [(&def.in_a, &d.in_a), (&def.in_i, &d.in_i), (&def.in_u, &d.in_u)].iter().filter(|(a, b)| a != b).count()
+            + self.editor.overrides.iter().filter(|o| o.consonant == def.name).count()
+    }
+
+    // shapes of the context vowels
+    /// The shape of a vowel of the speaker file (a i u e o); empty if there is none.
+    pub fn vowel_params(&self, vowel: &str) -> Vec<f64> {
+        self.speaker.shape(vowel).map(|s| s.params.to_vec()).unwrap_or_default()
+    }
+    /// Position of the vowel in the vowel triangle: tongue α, tongue β, lips α, lips β.
+    pub fn coords(&self, vowel: &str) -> Vec<f64> {
+        let Some(s) = self.speaker.shape(vowel) else { return vec![] };
+        let c = self.editor.vowel_coords(&s.params);
+        vec![c.alpha_tongue, c.beta_tongue, c.alpha_lips, c.beta_lips]
+    }
+
+    // reference shapes: which = 0 (in /a/), 1 (in /i/), 2 (in /u/)
+    pub fn proto(&self, i: usize, which: u32) -> Vec<f64> {
+        let d = &self.editor.consonants[i];
+        match which { 0 => d.in_a.to_vec(), 1 => d.in_i.to_vec(), _ => d.in_u.to_vec() }
+    }
+    pub fn set_proto(&mut self, i: usize, which: u32, values: &[f64]) -> Result<(), JsError> {
+        let p = to_params(values)?;
+        let d = &mut self.editor.consonants[i];
+        match which { 0 => d.in_a = p, 1 => d.in_i = p, _ => d.in_u = p }
+        Ok(())
+    }
+    pub fn reset_proto(&mut self, i: usize, which: u32) {
+        let w = &self.defaults.consonants[i];
+        let d = &mut self.editor.consonants[i];
+        match which { 0 => d.in_a = w.in_a, 1 => d.in_i = w.in_i, _ => d.in_u = w.in_u }
+    }
+    pub fn proto_is_edited(&self, i: usize, which: u32) -> bool {
+        self.proto(i, which) != {
+            let w = &self.defaults.consonants[i];
+            match which { 0 => w.in_a.to_vec(), 1 => w.in_i.to_vec(), _ => w.in_u.to_vec() }
+        }
+    }
+
+    // targets in the context of a vowel
+    /// The target shape: the hand-made one if there is one, else the interpolation.
+    pub fn target(&self, i: usize, vowel: &str) -> Vec<f64> {
+        let name = &self.editor.consonants[i].name;
+        let Some(s) = self.speaker.shape(vowel) else { return vec![] };
+        self.editor.target(name, vowel, &s.params).map(|t| t.params.to_vec()).unwrap_or_default()
+    }
+    /// The interpolation alone, ignoring a hand-made target.
+    pub fn interpolated(&self, i: usize, vowel: &str) -> Vec<f64> {
+        let def = &self.editor.consonants[i];
+        let Some(s) = self.speaker.shape(vowel) else { return vec![] };
+        let c = self.editor.vowel_coords(&s.params);
+        vt2umora_core::consonant::interpolate_consonant(&def.in_a, &def.in_i, &def.in_u, c).to_vec()
+    }
+    pub fn is_override(&self, i: usize, vowel: &str) -> bool {
+        self.editor.override_for(&self.editor.consonants[i].name, vowel).is_some()
+    }
+    pub fn set_override(&mut self, i: usize, vowel: &str, values: &[f64]) -> Result<(), JsError> {
+        let p = to_params(values)?;
+        let name = self.editor.consonants[i].name.clone();
+        self.editor.set_override(&name, vowel, p);
+        Ok(())
+    }
+    pub fn clear_override(&mut self, i: usize, vowel: &str) -> bool {
+        let name = self.editor.consonants[i].name.clone();
+        self.editor.clear_override(&name, vowel)
+    }
+
+    // looking at a shape
+    pub fn view(&mut self, values: &[f64]) -> Result<ShapeView, JsError> {
+        let p = to_params(values)?;
+        let (frame, min_area) = vt2umora_core::render::view_shape(&mut self.vt, &p);
+        Ok(ShapeView { frame, min_area })
+    }
+
+    // state
+    /// Everything that differs from the speaker file, as text for `Engine::apply_consonant_state`.
+    pub fn state_text(&self) -> String { self.editor.to_text(&self.defaults) }
+    pub fn apply_state_text(&mut self, text: &str) -> Result<(), JsError> {
+        let mut fresh = self.defaults.clone();
+        fresh.apply_text(text).map_err(|e| JsError::new(&e))?;
+        self.editor = fresh;
+        Ok(())
+    }
+    pub fn reset_all(&mut self) { self.editor = self.defaults.clone(); }
 }

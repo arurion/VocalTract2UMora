@@ -139,6 +139,28 @@
           </div>
           <div class="controls" id="s-controls"></div>
         </section>
+
+        <section class="editor" id="view-consonant" hidden>
+          <div class="plots">
+            <div class="plot">
+              <div class="plot-head">
+                <h2 id="c-title">矢状断面</h2>
+                <div class="readout"><span>最小断面積 <b id="c-r-area">–</b></span><span>舌と口蓋の隙間 <b id="c-r-gap">–</b></span><span>接触 <b id="c-r-contact">–</b></span></div>
+              </div>
+              <canvas class="sag" id="c-sag" aria-label="編集中の子音の矢状断面"></canvas>
+              <p class="legend">太い線: いま編集している形 · 破線: 基準形状の舌 · 光る点: 口蓋や歯に触れている舌の点</p>
+            </div>
+            <div class="plot">
+              <div class="plot-head">
+                <h2>母音三角形</h2>
+                <div class="readout"><span id="c-coords">–</span></div>
+              </div>
+              <canvas class="tri" id="c-tri" aria-label="母音三角形(クリックで母音を選ぶ)"></canvas>
+              <p class="legend">点: 舌の位置(クリックで母音を選べます) · 四角: くちびるの位置。子音の形は、この位置で 3 つの基準形状を混ぜて作ります。</p>
+            </div>
+          </div>
+          <div class="controls" id="c-controls"></div>
+        </section>
       </main>
     </div>
     <script type="module" src="./src/main.ts"></script>

@@ -14,7 +14,7 @@ export interface RenderSettings {
 }
 
 export type ToWorker =
-  | { type: "init"; speaker: string }
+  | { type: "init"; speaker: string; consonants: string }
   | { type: "job"; id: number; index: number; text: string; settings: RenderSettings };
 
 export type FromWorker =

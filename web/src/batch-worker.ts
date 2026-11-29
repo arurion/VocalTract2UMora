@@ -40,7 +40,11 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
   const m = e.data;
   if (m.type === "init") {
     ready = init()
-      .then(() => { engine = new Engine(m.speaker); post({ type: "ready" }); })
+      .then(() => {
+        engine = new Engine(m.speaker);
+        if (m.consonants) engine.apply_consonant_state(m.consonants);
+        post({ type: "ready" });
+      })
       .catch((err) => post({ type: "fail", id: -1, message: String(err instanceof Error ? err.message : err) }));
     return;
   }

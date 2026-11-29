@@ -103,6 +103,33 @@ pub fn tongue_palate_contact(vt: &VocalTract, threshold_cm: f64) -> (Vec<usize>,
     (contact, min_gap)
 }
 
+/// The sagittal contours of the current vocal tract shape (`calculate_all` must have run).
+pub fn geometry_frame(vt: &VocalTract, t_s: f64) -> GeometryFrame {
+    let (contact, gap) = tongue_palate_contact(vt, 0.08);
+    GeometryFrame {
+        t_s,
+        tongue: tongue_midline(vt),
+        upper: outline_points(&vt.upper_outline),
+        lower: outline_points(&vt.lower_outline),
+        contact,
+        tongue_palate_gap_cm: gap,
+    }
+}
+
+/// The narrowest cross-section (cm^2) of the supraglottal tract of a tube.
+pub fn min_supraglottal_area(tube: &Tube) -> f64 {
+    (FIRST_PHARYNX..NUM_SECTIONS).map(|i| tube.sections[i].area_cm2).fold(f64::MAX, f64::min)
+}
+
+/// A static vocal tract shape for looking at: its contours and its narrowest cross-section.
+pub fn view_shape(vt: &mut VocalTract, params: &[f64; crate::speaker::NUM_PARAMS]) -> (GeometryFrame, f64) {
+    vt.set_params(params);
+    vt.calculate_all();
+    let frame = geometry_frame(vt, 0.0);
+    let area = min_supraglottal_area(&vt.get_tube());
+    (frame, area)
+}
+
 fn outline_points(s: &crate::splines::LineStrip2D) -> Vec<P2> {
     (0..s.num_points()).map(|i| s.get_control_point(i as i64)).collect()
 }
@@ -136,15 +163,7 @@ pub fn render_score(sp: &Speaker, editor: &ConsonantEditor, score: &GestureScore
         vt.set_params(&params);
         vt.calculate_all();
         if record {
-            let (contact, gap) = tongue_palate_contact(vt, 0.08);
-            frames.push(GeometryFrame {
-                t_s: idx as f64 / crate::gesture::CURVE_SAMPLING_RATE as f64,
-                tongue: tongue_midline(vt),
-                upper: outline_points(&vt.upper_outline),
-                lower: outline_points(&vt.lower_outline),
-                contact,
-                tongue_palate_gap_cm: gap,
-            });
+            frames.push(geometry_frame(vt, idx as f64 / crate::gesture::CURVE_SAMPLING_RATE as f64));
         }
         let tube = vt.get_tube();
         last = Some((params, tube.clone()));

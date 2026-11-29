@@ -204,6 +204,50 @@ impl ConsonantEditor {
         self.overrides.len() != n
     }
 
+    /// The edits relative to `defaults` as text, one line each: `proto <consonant> <a|i|u> v0 .. v18`
+    /// for every changed reference shape and `override <consonant> <vowel> v0 .. v18` for every
+    /// hand-made target. (Used to hand the editor's state to other threads.)
+    pub fn to_text(&self, defaults: &ConsonantEditor) -> String {
+        let mut out = String::new();
+        let line = |kind: &str, c: &str, v: &str, p: &Params| format!("{kind} {c} {v} {}\n", p.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "));
+        for def in &self.consonants {
+            let Some(d) = defaults.consonant(&def.name) else { continue };
+            for (v, now, was) in [("a", &def.in_a, &d.in_a), ("i", &def.in_i, &d.in_i), ("u", &def.in_u, &d.in_u)] {
+                if now != was { out.push_str(&line("proto", &def.name, v, now)); }
+            }
+        }
+        for o in &self.overrides { out.push_str(&line("override", &o.consonant, &o.vowel, &o.params)); }
+        out
+    }
+
+    /// Applies text made by `to_text` (lines starting with `#` and empty lines are ignored).
+    /// Nothing is changed when a line is wrong.
+    pub fn apply_text(&mut self, text: &str) -> Result<(), String> {
+        let mut next = self.clone();
+        for (n, raw) in text.lines().enumerate() {
+            let l = raw.trim();
+            if l.is_empty() || l.starts_with('#') { continue; }
+            let f: Vec<&str> = l.split_whitespace().collect();
+            let err = |m: &str| format!("{}行目: {m}", n + 1);
+            if f.len() != 3 + NUM_PARAMS { return Err(err(&format!("値が {} 個必要です", NUM_PARAMS))); }
+            let mut p: Params = [0.0; NUM_PARAMS];
+            for (k, x) in f[3..].iter().enumerate() {
+                p[k] = x.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| err("数値ではありません"))?;
+            }
+            if next.consonant(f[1]).is_none() { return Err(err(&format!("子音 {} はありません", f[1]))); }
+            match f[0] {
+                "proto" => {
+                    let def = next.consonants.iter_mut().find(|c| c.name == f[1]).unwrap();
+                    match f[2] { "a" => def.in_a = p, "i" => def.in_i = p, "u" => def.in_u = p, v => return Err(err(&format!("基準の母音は a i u のいずれか(「{v}」)"))) }
+                }
+                "override" => next.set_override(f[1], f[2], p),
+                k => return Err(err(&format!("「{k}」は未対応の種類です"))),
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
     /// The target of `consonant` in the context of a vowel. `vowel` is the name used for
     /// overrides, `vowel_params` the vowel's shape (any vowel, not only the corner vowels).
     /// An override wins over the interpolation. `None` if the consonant is unknown.
@@ -353,5 +397,28 @@ mod tests {
         let b = [2.0, 3.0, 5.0];
         let (x, y): (f64, f64) = (inv[0].iter().zip(&b).map(|(a, b)| a * b).sum(), inv[1].iter().zip(&b).map(|(a, b)| a * b).sum());
         assert!((x - 2.0).abs() < 1e-12 && (y - 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn state_round_trips_as_text() {
+        let (_, defaults) = editor();
+        let mut ed = defaults.clone();
+        assert_eq!(ed.to_text(&defaults), "");
+        let mut p = ed.consonant("tb-velar-closure").unwrap().in_i;
+        p[crate::speaker::NUM_PARAMS - 1] += 0.0123456789;
+        ed.consonants.iter_mut().find(|c| c.name == "tb-velar-closure").unwrap().in_i = p;
+        let mut o = ed.vowel_i;
+        o[3] -= 0.25;
+        ed.set_override("tt-alveolar-closure", "e", o);
+        let text = ed.to_text(&defaults);
+        assert_eq!(text.lines().count(), 2, "{text}");
+        let mut other = defaults.clone();
+        other.apply_text(&text).unwrap();
+        assert_eq!(other, ed);
+        // a wrong line changes nothing
+        let mut keep = defaults.clone();
+        assert!(keep.apply_text(&format!("{text}proto nonsense a 1 2 3")).is_err());
+        assert_eq!(keep, defaults);
+        assert!(keep.apply_text("proto tb-velar-closure x 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0").is_err());
     }
 }
