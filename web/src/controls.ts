@@ -56,3 +56,24 @@ export interface View {
   render(): void;
   reset(): void;
 }
+
+export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
+/** A row of mutually exclusive choices (radio group): label with a small example line under it. */
+export function segmented<T extends string>(
+  items: { id: T; label: string; example: string }[], get: () => T, set: (v: T) => void, aria: string,
+): { wrap: HTMLElement; paint: () => void } {
+  const wrap = document.createElement("div");
+  wrap.className = "seg"; wrap.setAttribute("role", "radiogroup"); wrap.setAttribute("aria-label", aria);
+  const buttons = items.map((it) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "radio");
+    b.innerHTML = `<span>${esc(it.label)}</span><small>${esc(it.example)}</small>`;
+    b.addEventListener("click", () => { set(it.id); paint(); });
+    wrap.appendChild(b);
+    return { b, id: it.id };
+  });
+  const paint = () => buttons.forEach(({ b, id }) => b.setAttribute("aria-checked", String(id === get())));
+  paint();
+  return { wrap, paint };
+}

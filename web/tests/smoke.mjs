@@ -42,11 +42,23 @@ try {
   const info = await page.textContent("#e-list-info");
   if (!/145 行/.test(info ?? "")) fail(`built-in list not read: "${info}"`);
 
-  for (const [view, title] of [["voice", "声質エディタ"], ["geometry", "骨格エディタ"], ["scrub", "スクラブ・プレビュー"], ["export", "音源の書き出し"]]) {
+  for (const [view, title] of [["voice", "声質エディタ"], ["geometry", "骨格エディタ"], ["consonant", "子音音素エディタ"], ["scrub", "スクラブ・プレビュー"], ["export", "音源の書き出し"]]) {
     await page.click(`.nav-item[data-view="${view}"]`);
     const got = await page.textContent("#title");
     if (got !== title) fail(`view ${view}: title "${got}", expected "${title}"`);
   }
+
+  // Consonant editor: moving a number must create an override that the status line reports.
+  await page.click('.nav-item[data-view="consonant"]');
+  if ((await page.locator(".pick").count()) !== 13) fail("consonant editor: expected 13 consonants");
+  await page.evaluate(() => {
+    const s = document.querySelectorAll("#c-controls input[type=range]")[9];
+    s.value = String(Number(s.value) + 0.3);
+    s.dispatchEvent(new Event("input"));
+  });
+  const note = await page.textContent("#c-controls .group:nth-of-type(3) .status");
+  if (!/上書き/.test(note ?? "")) fail(`consonant editor: no override reported: "${note}"`);
+  await page.evaluate(() => localStorage.removeItem("vt2umora.consonants.v1"));
 
   // Scrub view: a voiceless plosive must close the tract once and move the tongue.
   await page.click('.nav-item[data-view="scrub"]');

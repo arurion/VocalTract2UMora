@@ -3,6 +3,7 @@ import "./style.css";
 import init, { version } from "./wasm-pkg/vt2umora_wasm.js";
 import { detectCapabilities } from "./capabilities";
 import type { View } from "./controls";
+import { createConsonantView } from "./consonant-view";
 import { createExportView } from "./export-view";
 import { createGeometryView } from "./geometry-view";
 import { createScrubView } from "./scrub-view";
@@ -20,7 +21,7 @@ const ICONS: Record<string, string> = {
 const NAV: { id: string; label: string; ready: boolean }[] = [
   { id: "voice", label: "声質", ready: true },
   { id: "geometry", label: "骨格", ready: true },
-  { id: "consonant", label: "子音", ready: false },
+  { id: "consonant", label: "子音", ready: true },
   { id: "scrub", label: "スクラブ", ready: true },
   { id: "export", label: "書き出し", ready: true },
 ];
@@ -74,7 +75,7 @@ function buildNav() {
 
 async function main() {
   await init();
-  for (const v of [createVoiceView(schedule), createGeometryView(schedule), createScrubView(), createExportView()]) views.set(v.id, v);
+  for (const v of [createVoiceView(schedule), createGeometryView(schedule), createConsonantView(), createScrubView(), createExportView()]) views.set(v.id, v);
   buildNav();
 
   $("menu").addEventListener("click", () => setDrawer(!$("sidebar").classList.contains("is-open")));

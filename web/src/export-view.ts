@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { builtin_list, new_assembler, plan_list } from "./wasm-pkg/vt2umora_wasm.js";
-import { buildSlider, group, type Slider, type View } from "./controls";
+import { buildSlider, esc, group, segmented, type Slider, type View } from "./controls";
 import { runBatch, type Job, type Outcome } from "./batch-runner";
+import { consonantState } from "./consonant-store";
 import type { RenderSettings, Style } from "./batch-types";
 
 const STYLES: { id: Style; label: string; example: string; hint: string }[] = [
@@ -19,7 +20,6 @@ const fmtDuration = (s: number) => {
   const t = Math.max(0, Math.round(s));
   return t >= 60 ? `${Math.floor(t / 60)}分${String(t % 60).padStart(2, "0")}秒` : `${t}秒`;
 };
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 export function createExportView(): View {
   const el = document.getElementById("view-export")!;
@@ -39,22 +39,6 @@ export function createExportView(): View {
 
   // ---- controls ------------------------------------------------------------------------------
   const host = $("e-controls");
-
-  const segmented = <T extends string>(items: { id: T; label: string; example: string }[], get: () => T, set: (v: T) => void, aria: string) => {
-    const wrap = document.createElement("div");
-    wrap.className = "seg"; wrap.setAttribute("role", "radiogroup"); wrap.setAttribute("aria-label", aria);
-    const buttons = items.map((it) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.setAttribute("role", "radio");
-      b.innerHTML = `<span>${esc(it.label)}</span><small>${esc(it.example)}</small>`;
-      b.addEventListener("click", () => { set(it.id); paint(); });
-      wrap.appendChild(b);
-      return { b, id: it.id };
-    });
-    const paint = () => buttons.forEach(({ b, id }) => b.setAttribute("aria-checked", String(id === get())));
-    paint();
-    return { wrap, paint };
-  };
 
   const fmtGroup = group("形式");
   const styleHint = document.createElement("p");
@@ -176,7 +160,7 @@ export function createExportView(): View {
     const t0 = performance.now();
     try {
       const outcomes: Outcome[] = await runBatch({
-        jobs, settings, workers: st.workers, speaker: "", signal: running.signal,
+        jobs, settings, workers: st.workers, speaker: "", consonants: consonantState(), signal: running.signal,
         onProgress(done, total, active) {
           const el_ = (performance.now() - t0) / 1000;
           const eta = done > 0 ? ` · あと約 ${fmtDuration((el_ / done) * (total - done))}` : "";

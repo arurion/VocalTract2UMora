@@ -20,6 +20,8 @@ export interface RunOptions {
   workers: number;
   /** Speaker file (XML); empty for the bundled speaker. */
   speaker: string;
+  /** The consonant editor's edits (`ConsonantModel.state_text`); empty for the speaker file's shapes. */
+  consonants: string;
   /** Called after every change: lines done, all lines, the lines being rendered now. */
   onProgress(done: number, total: number, active: string[]): void;
   signal: AbortSignal;
@@ -75,7 +77,7 @@ export function runBatch(o: RunOptions): Promise<Outcome[]> {
         if (done === total) { active.clear(); report(); end(); } else feed(w);
       };
       w.onerror = (ev) => end(new Error(`ワーカーが停止しました: ${ev.message || "原因不明"}`));
-      const init: ToWorker = { type: "init", speaker: o.speaker };
+      const init: ToWorker = { type: "init", speaker: o.speaker, consonants: o.consonants };
       w.postMessage(init);
     }
     report();
