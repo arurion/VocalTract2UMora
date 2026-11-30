@@ -5,6 +5,8 @@
 //! two glottal sections, pharynx and mouth; the nasal cavity, sinuses and piriform fossa are
 //! not included yet).
 
+use crate::geometry::SpeakerGeometry;
+
 pub const NUM_TRACHEA: usize = 23;
 pub const NUM_GLOTTIS: usize = 2;
 pub const NUM_PHARYNX: usize = 16;
@@ -81,6 +83,8 @@ pub struct Tube {
     pub nasal_cavity_length_cm: f64,
     /// Velum opening area (cm^2) last passed to `set_velum_opening`.
     pub velum_opening_cm2: f64,
+    /// Factor on the areas of the nasal cavity (speaker geometry: nasal volume scale^(2/3)).
+    pub nose_area_scale: f64,
 }
 
 impl Default for Tube {
@@ -111,7 +115,7 @@ impl Default for Tube {
         }
         let mut tube = Tube {
             sections, teeth_position_cm: 15.0, aspiration_strength_db: -40.0, tongue_tip_side_elevation: 0.0,
-            nose: Vec::new(), nasal_cavity_length_cm: 0.0, velum_opening_cm2: 0.0,
+            nose: Vec::new(), nasal_cavity_length_cm: 0.0, velum_opening_cm2: 0.0, nose_area_scale: 1.0,
         };
         tube.init_nasal_cavity(DEFAULT_NASAL_CAVITY_LENGTH_CM);
         tube.set_velum_opening(0.0);
@@ -127,7 +131,7 @@ impl Tube {
         let factor = length_cm / DEFAULT_NASAL_CAVITY_LENGTH_CM;
         self.nose = (0..NUM_NOSE)
             .map(|i| Section {
-                area_cm2: NOSE_AREA_CM2[i], length_cm: 0.6 * factor, wall_mass: STANDARD_WALL_MASS,
+                area_cm2: NOSE_AREA_CM2[i] * self.nose_area_scale, length_cm: 0.6 * factor, wall_mass: STANDARD_WALL_MASS,
                 wall_resistance: STANDARD_WALL_RESISTANCE, wall_stiffness: STANDARD_WALL_STIFFNESS,
                 articulator: Articulator::Other,
             })
@@ -135,12 +139,48 @@ impl Tube {
         self.set_velum_opening(self.velum_opening_cm2);
     }
 
+    /// Length (cm) of the pharynx and of the oral cavity (lips included) of this tube.
+    pub fn pharynx_oral_lengths(&self) -> (f64, f64) {
+        let sum = |a: usize, b: usize| self.sections[a..=b].iter().map(|s| s.length_cm).sum::<f64>();
+        (sum(FIRST_PHARYNX, LAST_PHARYNX), sum(FIRST_MOUTH, LAST_MOUTH))
+    }
+
+    /// The speaker geometry of this tube: total supraglottal length, oral share, nasal scale 1.
+    pub fn measured_geometry(&self) -> SpeakerGeometry {
+        let (p, o) = self.pharynx_oral_lengths();
+        SpeakerGeometry { tract_length_cm: p + o, oral_ratio: o / (p + o), nasal_volume_scale: 1.0 }
+    }
+
+    /// Re-scales the tube from the speaker it was made for (`reference`, as measured from its
+    /// neutral tube) to another speaker geometry: the lengths of pharynx and oral cavity
+    /// separately, the cross-sections with the overall size (to the first power), and the nasal
+    /// cavity by its volume. The resonances then move with 1/length (measured: within 2 % for
+    /// 14.8 and 11.5 cm from 16.9 cm). A fully similar shape (cross-sections with the square of
+    /// the size) is not used: the glottis is not scaled, so a short tract would become narrow
+    /// compared with it and get a spurious low resonance (a Helmholtz resonance at the glottis).
+    pub fn apply_geometry(&mut self, reference: &SpeakerGeometry, target: &SpeakerGeometry) {
+        let size = target.tract_length_cm / reference.tract_length_cm;
+        let f_pharynx = target.pharyngeal_length_cm() / reference.pharyngeal_length_cm();
+        let f_oral = target.oral_length_cm() / reference.oral_length_cm();
+        for (a, b, f) in [(FIRST_PHARYNX, LAST_PHARYNX, f_pharynx), (FIRST_MOUTH, LAST_MOUTH, f_oral)] {
+            for sec in &mut self.sections[a..=b] {
+                sec.length_cm *= f;
+                sec.area_cm2 = (sec.area_cm2 * size).max(MIN_AREA_CM2);
+            }
+        }
+        let k = target.nasal_volume_scale / reference.nasal_volume_scale;
+        if (k - 1.0).abs() > 1e-12 || self.nose_area_scale != 1.0 {
+            self.nose_area_scale = k.powf(2.0 / 3.0);
+            self.init_nasal_cavity(self.nasal_cavity_length_cm * k.cbrt());
+        }
+    }
+
     /// Sets the velo-pharyngeal port area (VTL `setVelumOpening`): the first four nasal
     /// sections are interpolated quadratically from the opening to the area of section 4.
     pub fn set_velum_opening(&mut self, opening_cm2: f64) {
         self.velum_opening_cm2 = opening_cm2;
         let n = NUM_VELUM_COUPLED;
-        let target = NOSE_AREA_CM2[n];
+        let target = NOSE_AREA_CM2[n] * self.nose_area_scale;
         for i in 0..n {
             let a = opening_cm2 + (i * i) as f64 * (target - opening_cm2) / (n * n) as f64;
             self.nose[i].area_cm2 = a.max(MIN_AREA_CM2);
@@ -221,5 +261,34 @@ impl Tube {
         let l = vec![total_length_cm / NUM_SUPRAGLOTTAL as f64; NUM_SUPRAGLOTTAL];
         let a = vec![area_cm2; NUM_SUPRAGLOTTAL];
         self.set_supraglottal(&l, &a);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn geometry_scaling_sets_the_lengths_and_the_areas() {
+        let mut tube = Tube::default();
+        tube.set_uniform_supraglottal(16.9, 4.0);
+        let reference = tube.measured_geometry();
+        assert!((reference.tract_length_cm - 16.9).abs() < 1e-9);
+        let target = SpeakerGeometry { tract_length_cm: 12.0, oral_ratio: 0.4, nasal_volume_scale: 0.5 };
+        let mut t = tube.clone();
+        t.apply_geometry(&reference, &target);
+        let g = t.measured_geometry();
+        assert!((g.tract_length_cm - 12.0).abs() < 1e-9 && (g.oral_ratio - 0.4).abs() < 1e-9, "{g:?}");
+        let size = 12.0 / 16.9;
+        assert!((t.sections[FIRST_MOUTH].area_cm2 - 4.0 * size).abs() < 1e-9);
+        // The nasal cavity: volume scale 0.5 -> volume 0.5 (lengths ^1/3, areas ^2/3), port untouched.
+        let volume = |t: &Tube| t.nose.iter().skip(4).map(|s| s.area_cm2 * s.length_cm).sum::<f64>();
+        assert!((volume(&t) / volume(&tube) - 0.5).abs() < 1e-9, "{} vs {}", volume(&t), volume(&tube));
+        t.set_velum_opening(0.8);
+        assert!((t.nose[0].area_cm2 - 0.8).abs() < 1e-9, "the velum port keeps its area");
+        // The reference itself leaves the tube unchanged.
+        let mut same = tube.clone();
+        same.apply_geometry(&reference, &reference);
+        assert_eq!(same, tube);
     }
 }

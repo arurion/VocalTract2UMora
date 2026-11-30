@@ -2,6 +2,7 @@
 import { buildSlider, group, type Slider, type View } from "./controls";
 import type { PreviewData, PreviewReply, PreviewRequest } from "./preview-types";
 import { consonantState } from "./consonant-store";
+import { speakerGeometryForSynth } from "./geometry-store";
 import { closedSpans, drawSagittal, drawSeries, movingMean, nearest } from "./scrub-plots";
 
 /** Voiceless consonants, for checking closure and glottal timing: label, kana, what it is. */
@@ -170,7 +171,7 @@ export function createScrubView(): View {
         };
         const onErr = (ev: ErrorEvent) => { w.removeEventListener("message", onMsg); w.removeEventListener("error", onErr); worker = null; reject(new Error(ev.message || "ワーカーが停止しました")); };
         w.addEventListener("message", onMsg); w.addEventListener("error", onErr);
-        const req: PreviewRequest = { type: "run", text: st.text, f0Hz: st.f0, consonants: consonantState() };
+        const req: PreviewRequest = { type: "run", text: st.text, f0Hz: st.f0, consonants: consonantState(), speakerGeometry: speakerGeometryForSynth() };
         w.postMessage(req);
       });
       data = result;

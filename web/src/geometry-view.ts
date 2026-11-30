@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { geometry_info } from "./wasm-pkg/vt2umora_wasm.js";
 import { buildSlider, group, type Slider, type View } from "./controls";
-import { LIMITS, PRESETS, defaultGeometry, downloadJson, parseGeometry, type Geometry } from "./geometry";
+import { LIMITS, defaultGeometry, downloadJson, parseGeometry, presets, referenceGeometry, synthGeometry, type Geometry } from "./geometry";
+import { currentGeometry, setGeometry } from "./geometry-store";
 import { drawTract } from "./plots";
 
 export function createGeometryView(onChange: () => void): View {
   const el = document.getElementById("view-geometry")!;
   const $ = (id: string) => document.getElementById(id)!;
-  let g: Geometry = defaultGeometry();
+  let g: Geometry = currentGeometry();
+  const PRESET_NAMES = new Set(["この話者のまま", "成人男性", "成人女性", "子ども"]);
+  const changed = () => { setGeometry(g); onChange(); };
+  /** A slider moved: the values no longer belong to a preset, so the name says so. */
+  const edited = () => { if (PRESET_NAMES.has(g.name)) { g.name = "カスタム"; nameInput.value = g.name; } changed(); };
 
   const sliders: Record<"len" | "ratio" | "nasal", Slider> = {} as never;
   const status = document.createElement("p");
@@ -26,27 +31,28 @@ export function createGeometryView(onChange: () => void): View {
 
   const shape = group("声道");
   sliders.len = buildSlider({ name: "声道長", sub: "声門から唇まで", ...LIMITS.tractLengthCm, step: 0.1, digits: 1, unit: "cm" }, g.tractLengthCm,
-    (v) => { g.tractLengthCm = v; onChange(); });
+    (v) => { g.tractLengthCm = v; edited(); });
   sliders.ratio = buildSlider({ name: "口腔の割合", sub: "全長のうち口腔が占める割合(残りは咽頭)", ...LIMITS.oralRatio, step: 0.01, digits: 2 }, g.oralRatio,
-    (v) => { g.oralRatio = v; onChange(); });
+    (v) => { g.oralRatio = v; edited(); });
   shape.sec.append(sliders.len.row, sliders.ratio.row);
 
   const nasal = group("鼻腔");
   sliders.nasal = buildSlider({ name: "鼻腔容積", sub: "基準を 1.0 とした倍率", ...LIMITS.nasalVolumeScale, step: 0.05, digits: 2, unit: "×" }, g.nasalVolumeScale,
-    (v) => { g.nasalVolumeScale = v; onChange(); });
+    (v) => { g.nasalVolumeScale = v; edited(); });
   nasal.sec.append(sliders.nasal.row);
 
-  const presets = group("プリセット");
-  presets.hint.textContent = "目安の値";
+  const presetGroup = group("プリセット");
+  presetGroup.hint.textContent = "目安の値";
+  const list = presets();
   const prow = document.createElement("div");
   prow.className = "btn-row";
-  for (const p of PRESETS) {
+  for (const p of list) {
     const b = document.createElement("button");
     b.type = "button"; b.className = "btn"; b.textContent = p.label;
-    b.addEventListener("click", () => { g = { ...p.value }; sync(); say(""); onChange(); });
+    b.addEventListener("click", () => { g = { ...p.value }; sync(); say(""); changed(); });
     prow.appendChild(b);
   }
-  presets.sec.appendChild(prow);
+  presetGroup.sec.appendChild(prow);
 
   const file = group("ファイル");
   file.hint.textContent = "JSON";
@@ -74,23 +80,34 @@ export function createGeometryView(onChange: () => void): View {
     if (!f) return;
     const res = parseGeometry(await f.text());
     if (!res.ok) { say(res.error, true); return; }
-    g = res.value; sync(); say(`「${g.name}」を読み込みました。`); onChange();
+    g = res.value; sync(); say(`「${g.name}」を読み込みました。`); changed();
   });
   frow.append(exp, imp, picker);
   file.sec.append(nameRow, frow, status);
 
-  host.append(shape.sec, nasal.sec, presets.sec, file.sec);
+  const voice = group("声への反映");
+  voice.hint.textContent = "スクラブと書き出し";
+  const synthNote = document.createElement("p");
+  synthNote.className = "status";
+  voice.sec.appendChild(synthNote);
+
+  host.append(shape.sec, nasal.sec, presetGroup.sec, voice.sec, file.sec);
 
   const render = () => {
     if (el.hidden) return;
     const [len, ratio, nas, oral, phar, f1, f2, f3] = geometry_info(g.tractLengthCm, g.oralRatio, g.nasalVolumeScale);
     drawTract($("tract") as HTMLCanvasElement, { lengthCm: len, oralRatio: ratio, nasalScale: nas });
     $("g-lens").innerHTML = `全長 <b>${len.toFixed(1)} cm</b> 咽頭 <b>${phar.toFixed(1)}</b> / 口腔 <b>${oral.toFixed(1)}</b>`;
+    const sg = synthGeometry(g);
+    const ref = referenceGeometry();
+    synthNote.textContent = sg
+      ? `声道長 ${sg[0].toFixed(1)} cm・口腔の割合 ${sg[1].toFixed(2)}・鼻腔 ${sg[2].toFixed(2)}× で合成します。断面図は話者ファイルの解剖のままです。`
+      : `話者ファイル(${ref.tractLengthCm.toFixed(1)} cm)と同じなので、声は変わりません。`;
     $("g-formants").innerHTML = `一様管の共鳴 F1 <b>${f1.toFixed(0)}</b> F2 <b>${f2.toFixed(0)}</b> F3 <b>${f3.toFixed(0)} Hz</b>`;
   };
 
   return {
     id: "geometry", title: "骨格エディタ", subtitle: "話者の声道の大きさと比率を決める", el, render,
-    reset() { g = defaultGeometry(); sync(); say(""); },
+    reset() { g = defaultGeometry(); sync(); say(""); setGeometry(g); },
   };
 }

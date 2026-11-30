@@ -18,13 +18,36 @@ export interface Geometry {
   nasalVolumeScale: number;
 }
 
-export const PRESETS: { label: string; value: Geometry }[] = [
-  { label: "成人男性", value: { name: "成人男性", tractLengthCm: 17.5, oralRatio: 0.5, nasalVolumeScale: 1 } },
-  { label: "成人女性", value: { name: "成人女性", tractLengthCm: 14.8, oralRatio: 0.5, nasalVolumeScale: 1 } },
-  { label: "子ども", value: { name: "子ども", tractLengthCm: 11.5, oralRatio: 0.5, nasalVolumeScale: 1 } },
-];
+import { reference_geometry } from "./wasm-pkg/vt2umora_wasm.js";
 
-export const defaultGeometry = (): Geometry => ({ ...PRESETS[0].value });
+let reference: Geometry | null = null;
+
+/** The geometry of the speaker file itself (measured from its neutral vocal tract). A
+ * geometry equal to this leaves the voice unchanged. Needs the Wasm module to be ready. */
+export function referenceGeometry(): Geometry {
+  if (!reference) {
+    const [len, ratio, nasal] = reference_geometry("");
+    reference = { name: "この話者のまま", tractLengthCm: len, oralRatio: ratio, nasalVolumeScale: nasal };
+  }
+  return { ...reference };
+}
+
+/** Rough values for typical speakers (the oral share and the nose stay as in the speaker file). */
+export function presets(): { label: string; value: Geometry }[] {
+  const r = referenceGeometry();
+  const make = (name: string, len: number): { label: string; value: Geometry } => ({ label: name, value: { ...r, name, tractLengthCm: len } });
+  return [{ label: "話者のまま", value: r }, make("成人男性", 17.5), make("成人女性", 14.8), make("子ども", 11.5)];
+}
+
+export const defaultGeometry = (): Geometry => referenceGeometry();
+
+/** The geometry for the synthesizer: `[length, oral share, nasal scale]`, or null when it equals
+ * the speaker file's own (nothing to re-scale). */
+export function synthGeometry(g: Geometry): [number, number, number] | null {
+  const r = referenceGeometry();
+  const same = Math.abs(g.tractLengthCm - r.tractLengthCm) < 1e-6 && Math.abs(g.oralRatio - r.oralRatio) < 1e-6 && Math.abs(g.nasalVolumeScale - r.nasalVolumeScale) < 1e-6;
+  return same ? null : [g.tractLengthCm, g.oralRatio, g.nasalVolumeScale];
+}
 
 export function toJson(g: Geometry): string {
   return JSON.stringify(
