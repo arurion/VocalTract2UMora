@@ -14,6 +14,7 @@ function run(req: PreviewRequest) {
   const cfg = new BatchConfig("single");
   try {
     cfg.set_f0_hz(req.f0Hz);
+    if (req.speakerGeometry) cfg.set_speaker_geometry(...req.speakerGeometry);
     const p = engine!.preview(req.text, cfg);
     try {
       const n = p.frame_count;

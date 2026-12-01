@@ -198,6 +198,10 @@ pub struct VocalTract {
     pub lower_gums_outer_edge_orig: [P3; NUM_JAW_RIBS],
     pub wide_lip_corner_path: LineStrip3D,
     pub narrow_lip_corner_path: LineStrip3D,
+    /// The geometry of the speaker file, measured from its neutral tube.
+    pub reference_geometry: crate::geometry::SpeakerGeometry,
+    /// Another speaker geometry for the acoustic tube (`None`: that of the speaker file).
+    pub geometry: Option<crate::geometry::SpeakerGeometry>,
 }
 
 impl VocalTract {
@@ -238,11 +242,15 @@ impl VocalTract {
             lower_gums_outer_edge_orig: [P3::default(); NUM_JAW_RIBS],
             wide_lip_corner_path: LineStrip3D::new(),
             narrow_lip_corner_path: LineStrip3D::new(),
+            reference_geometry: crate::geometry::SpeakerGeometry::default(),
+            geometry: None,
         };
         vt.init_surface_grids();
         vt.init_larynx();
         vt.init_jaws();
         vt.init_velum();
+        vt.calculate_all();
+        vt.reference_geometry = vt.get_tube().measured_geometry();
         vt
     }
 
@@ -1721,6 +1729,9 @@ impl VocalTract {
         tube.tongue_tip_side_elevation = self.param[TS3].x;
         tube.init_nasal_cavity(self.anatomy.nasal_cavity_length);
         tube.set_velum_opening(self.nasal_port_area_cm2);
+        if let Some(g) = self.geometry {
+            tube.apply_geometry(&self.reference_geometry, &g.clamped());
+        }
         tube
     }
 

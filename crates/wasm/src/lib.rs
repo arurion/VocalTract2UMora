@@ -117,6 +117,17 @@ fn parse_style(style: &str) -> Result<OtoStyle, JsError> {
     }
 }
 
+/// The geometry of the speaker file's own neutral tube: `[length (cm), oral share, 1]`. A speaker
+/// geometry equal to this changes nothing; others re-scale the acoustic tube from it.
+/// With `speaker_xml` empty the bundled speaker (JD3) is used.
+#[wasm_bindgen]
+pub fn reference_geometry(speaker_xml: &str) -> Result<Vec<f64>, JsError> {
+    let xml = if speaker_xml.trim().is_empty() { BUNDLED_SPEAKER } else { speaker_xml };
+    let sp = Speaker::from_xml(xml).map_err(|e| JsError::new(&format!("speaker file: {e}")))?;
+    let g = vt2umora_core::vocal_tract::VocalTract::from_speaker(&sp).reference_geometry;
+    Ok(vec![g.tract_length_cm, g.oral_ratio, 1.0])
+}
+
 /// The built-in recording list (Kurosu 8-mora structure, 145 lines).
 #[wasm_bindgen]
 pub fn builtin_list() -> String {
@@ -172,6 +183,12 @@ impl BatchConfig {
     pub fn set_target_vowel_rms(&mut self, v: f64) { self.inner.target_vowel_rms = v.clamp(0.01, 0.4); }
     /// Geometry step of the renderer: 1 is exact, 2 (default) and 4 are faster.
     pub fn set_geometry_stride(&mut self, v: u32) { self.inner.geometry_stride = (v as usize).clamp(1, 8); }
+    /// Speaker geometry of the acoustic tube: supraglottal length (cm), oral share, nasal volume
+    /// scale. Without it the tube of the speaker file is used.
+    pub fn set_speaker_geometry(&mut self, length_cm: f64, oral_ratio: f64, nasal_volume_scale: f64) {
+        self.inner.speaker_geometry = Some(vt2umora_core::geometry::SpeakerGeometry { tract_length_cm: length_cm, oral_ratio, nasal_volume_scale }.clamped());
+    }
+    pub fn clear_speaker_geometry(&mut self) { self.inner.speaker_geometry = None; }
     pub fn set_noise_seed(&mut self, v: u32) { self.inner.noise_seed = v as u64; }
     #[wasm_bindgen(getter)]
     pub fn style(&self) -> String {

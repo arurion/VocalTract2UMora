@@ -26,11 +26,13 @@ pub struct RenderOptions {
     /// The vocal tract shape is computed every `geometry_stride`-th step of the 400 Hz curves
     /// and the tube is interpolated linearly in between (1: every step, as in the original).
     pub geometry_stride: usize,
+    /// Speaker geometry of the acoustic tube (`None`: the speaker file's own).
+    pub speaker_geometry: Option<crate::geometry::SpeakerGeometry>,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
-        RenderOptions { sample_rate: 44100.0, noise_seed: 1, trace_every: 44, record_geometry: false, geometry_stride: 1 }
+        RenderOptions { sample_rate: 44100.0, noise_seed: 1, trace_every: 44, record_geometry: false, geometry_stride: 1, speaker_geometry: None }
     }
 }
 
@@ -145,6 +147,7 @@ pub fn render_score(sp: &Speaker, editor: &ConsonantEditor, score: &GestureScore
     let total = (score.duration_s() * fs) as usize;
 
     let mut vt = VocalTract::from_speaker(sp);
+    vt.geometry = opts.speaker_geometry;
     let mut synth = Synthesizer::new(&Tube::default(), fs);
     synth.set_noise_seed(opts.noise_seed);
 

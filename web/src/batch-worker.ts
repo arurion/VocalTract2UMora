@@ -18,6 +18,7 @@ function render(id: number, index: number, text: string, s: RenderSettings) {
     cfg.set_geometry_stride(s.geometryStride);
     cfg.set_sample_rate(s.sampleRate);
     cfg.set_noise_seed(s.seed);
+    if (s.speakerGeometry) cfg.set_speaker_geometry(...s.speakerGeometry);
     const line = engine!.render_line(text, index, cfg);
     try {
       const aliases: string[] = [];

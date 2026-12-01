@@ -988,4 +988,21 @@ mod tests {
         println!("oral {oral:?}, nasalised {nasalised:?}");
         assert!(nasalised.1 > 10.0 * oral.1.max(1e-9));
     }
+
+    #[test]
+    fn a_shorter_vocal_tract_raises_the_resonances() {
+        let mut tube = Tube::default();
+        tube.set_glottis_area(0.05);
+        tube.set_uniform_supraglottal(16.9, 4.0);
+        let reference = tube.measured_geometry();
+        let f_ref = transfer_peaks(&tube);
+        let mut child = tube.clone();
+        child.apply_geometry(&reference, &crate::geometry::SpeakerGeometry { tract_length_cm: 11.5, ..reference });
+        let f_child = transfer_peaks(&child);
+        println!("resonances: {f_ref:?} -> {f_child:?}");
+        let ratio = f_child[0] / f_ref[0];
+        assert!((ratio - 16.9 / 11.5).abs() < 0.05 * (16.9 / 11.5), "F1 ratio {ratio} (expected about {})", 16.9 / 11.5);
+        let ratio2 = f_child[1] / f_ref[1];
+        assert!((ratio2 - 16.9 / 11.5).abs() < 0.05 * (16.9 / 11.5), "F2 ratio {ratio2}");
+    }
 }

@@ -11,6 +11,8 @@ export interface RenderSettings {
   geometryStride: number;
   sampleRate: number;
   seed: number;
+  /** Speaker geometry for the acoustic tube: length (cm), oral share, nasal scale; null: the speaker file's own. */
+  speakerGeometry: [number, number, number] | null;
 }
 
 export type ToWorker =
