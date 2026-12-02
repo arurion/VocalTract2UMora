@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Tube model: a chain of short tube sections (CGS units: cm, cm^2, cm^3).
 //!
-//! The layout and default values follow VocalTractLab's `Tube` (oral-only subset: trachea,
-//! two glottal sections, pharynx and mouth; the nasal cavity, sinuses and piriform fossa are
-//! not included yet).
+//! The layout and default values follow VocalTractLab's `Tube` (trachea, two glottal
+//! sections, pharynx and mouth, the nasal cavity, piriform fossa and paranasal sinuses).
 
 use crate::geometry::SpeakerGeometry;
 
@@ -29,12 +28,29 @@ pub const LAST_NOSE: usize = NUM_SECTIONS + NUM_NOSE - 1;
 
 /// Nasal cavity: 19 sections of 0.6 cm each (VTL `Tube::initNasalCavity`).
 pub const NUM_NOSE: usize = 19;
+pub const NUM_FOSSA: usize = 5;
+pub const NUM_SINUS: usize = 4;
+pub const FIRST_FOSSA: usize = FIRST_NOSE + NUM_NOSE;
+pub const LAST_FOSSA: usize = FIRST_FOSSA + NUM_FOSSA - 1;
+pub const FIRST_SINUS: usize = FIRST_FOSSA + NUM_FOSSA;
+pub const LAST_SINUS: usize = FIRST_SINUS + NUM_SINUS - 1;
+/// Pharynx section (offset from `FIRST_PHARYNX`) where the piriform fossa branches off.
+pub const FOSSA_COUPLING_SECTION: usize = 3;
+/// Nose sections (offset from `FIRST_NOSE`) where the four paranasal sinuses branch off.
+pub const SINUS_COUPLING_SECTION: [usize; NUM_SINUS] = [8, 9, 11, 12];
 pub const DEFAULT_NASAL_CAVITY_LENGTH_CM: f64 = 11.4;
+pub const DEFAULT_PIRIFORM_FOSSA_LENGTH_CM: f64 = 3.0;
+pub const DEFAULT_PIRIFORM_FOSSA_VOLUME_CM3: f64 = 2.0;
 /// Number of nasal sections whose area is interpolated from the velum opening.
 const NUM_VELUM_COUPLED: usize = 4;
 const NOSE_AREA_CM2: [f64; NUM_NOSE] = [
     1.63, 2.07, 2.72, 3.59, 4.24, 3.26, 3.04, 3.04, 2.72, 2.5, 2.39, 2.39, 1.85, 0.76, 1.41, 1.74, 1.30, 1.74, 0.76,
 ];
+/// Paranasal sinus measurements from Dang & Honda (1994), Subject 1 (as in VTL).
+const SINUS_VOLUME_CM3: [f64; NUM_SINUS] = [11.3, 6.8, 33.0, 6.2];
+const SINUS_NECK_LENGTH_CM: [f64; NUM_SINUS] = [0.3, 0.3, 0.45, 1.0];
+const SINUS_NECK_AREA_CM2: [f64; NUM_SINUS] = [0.185, 0.185, 0.145, 0.11];
+const SINUS_WALL_RESISTANCE: f64 = 6500.0;
 
 pub const MIN_AREA_CM2: f64 = 0.01e-2;
 pub const STANDARD_WALL_MASS: f64 = 2.4;
@@ -68,6 +84,17 @@ impl Section {
     }
 }
 
+/// One paranasal sinus modelled as a Helmholtz resonator coupled to a nasal section.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SinusSection {
+    pub area_cm2: f64,
+    pub length_cm: f64,
+    pub volume_cm3: f64,
+    pub wall_mass: f64,
+    pub wall_resistance: f64,
+    pub wall_stiffness: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tube {
     pub sections: Vec<Section>,
@@ -77,7 +104,7 @@ pub struct Tube {
     pub aspiration_strength_db: f64,
     /// Elevation of the tongue-tip sides: 1 = fricative-like, 0 = plosive-like, < 0 = lateral.
     pub tongue_tip_side_elevation: f64,
-    /// Nasal cavity sections (first one is at the velum port). Sinuses are not modelled yet.
+    /// Nasal cavity sections (first one is at the velum port).
     pub nose: Vec<Section>,
     /// Nasal cavity length (cm); the 0.6 cm section lengths scale with length / 11.4.
     pub nasal_cavity_length_cm: f64,
@@ -85,6 +112,12 @@ pub struct Tube {
     pub velum_opening_cm2: f64,
     /// Factor on the areas of the nasal cavity (speaker geometry: nasal volume scale^(2/3)).
     pub nose_area_scale: f64,
+    /// Piriform fossa side branch coupled to pharynx section `FOSSA_COUPLING_SECTION`.
+    pub fossa: Vec<Section>,
+    pub piriform_fossa_length_cm: f64,
+    pub piriform_fossa_volume_cm3: f64,
+    /// Four paranasal sinuses coupled to `SINUS_COUPLING_SECTION` in the nasal cavity.
+    pub sinuses: Vec<SinusSection>,
 }
 
 impl Default for Tube {
@@ -116,8 +149,11 @@ impl Default for Tube {
         let mut tube = Tube {
             sections, teeth_position_cm: 15.0, aspiration_strength_db: -40.0, tongue_tip_side_elevation: 0.0,
             nose: Vec::new(), nasal_cavity_length_cm: 0.0, velum_opening_cm2: 0.0, nose_area_scale: 1.0,
+            fossa: Vec::new(), piriform_fossa_length_cm: 0.0, piriform_fossa_volume_cm3: 0.0,
+            sinuses: Vec::new(),
         };
         tube.init_nasal_cavity(DEFAULT_NASAL_CAVITY_LENGTH_CM);
+        tube.init_piriform_fossa(DEFAULT_PIRIFORM_FOSSA_LENGTH_CM, DEFAULT_PIRIFORM_FOSSA_VOLUME_CM3);
         tube.set_velum_opening(0.0);
         tube
     }
@@ -136,7 +172,38 @@ impl Tube {
                 articulator: Articulator::Other,
             })
             .collect();
+        let sinus_vol_scale = self.nose_area_scale * self.nose_area_scale.sqrt(); // (scale^(2/3))^(3/2)
+        let sinus_len_scale = self.nose_area_scale.sqrt();
+        self.sinuses = (0..NUM_SINUS)
+            .map(|i| SinusSection {
+                area_cm2: SINUS_NECK_AREA_CM2[i] * self.nose_area_scale,
+                length_cm: SINUS_NECK_LENGTH_CM[i] * sinus_len_scale,
+                volume_cm3: SINUS_VOLUME_CM3[i] * sinus_vol_scale,
+                wall_mass: 0.0,
+                wall_resistance: SINUS_WALL_RESISTANCE,
+                wall_stiffness: STANDARD_WALL_STIFFNESS,
+            })
+            .collect();
         self.set_velum_opening(self.velum_opening_cm2);
+    }
+
+    /// (Re)builds the piriform fossa side branch (VTL `Tube::initPiriformFossa`): linearly
+    /// tapering cross-sections over `NUM_FOSSA` sections.
+    pub fn init_piriform_fossa(&mut self, length_cm: f64, volume_cm3: f64) {
+        self.piriform_fossa_length_cm = length_cm;
+        self.piriform_fossa_volume_cm3 = volume_cm3;
+        let max_area_cm2 = 2.0 * volume_cm3 / length_cm;
+        let section_length_cm = length_cm / NUM_FOSSA as f64;
+        self.fossa = (0..NUM_FOSSA)
+            .map(|i| Section {
+                area_cm2: (max_area_cm2 * (1.0 - (i as f64 + 0.5) / NUM_FOSSA as f64)).max(MIN_AREA_CM2),
+                length_cm: section_length_cm,
+                wall_mass: STANDARD_WALL_MASS,
+                wall_resistance: STANDARD_WALL_RESISTANCE,
+                wall_stiffness: STANDARD_WALL_STIFFNESS,
+                articulator: Articulator::Other,
+            })
+            .collect();
     }
 
     /// Length (cm) of the pharynx and of the oral cavity (lips included) of this tube.
@@ -167,6 +234,12 @@ impl Tube {
                 sec.length_cm *= f;
                 sec.area_cm2 = (sec.area_cm2 * size).max(MIN_AREA_CM2);
             }
+        }
+        if (f_pharynx - 1.0).abs() > 1e-12 || (size - 1.0).abs() > 1e-12 {
+            self.init_piriform_fossa(
+                self.piriform_fossa_length_cm * f_pharynx,
+                self.piriform_fossa_volume_cm3 * f_pharynx * size,
+            );
         }
         let k = target.nasal_volume_scale / reference.nasal_volume_scale;
         if (k - 1.0).abs() > 1e-12 || self.nose_area_scale != 1.0 {
@@ -252,6 +325,10 @@ impl Tube {
             s.articulator = if ratio < 0.5 { l.articulator } else { r.articulator };
         }
         self.set_velum_opening(ratio1 * left.velum_opening_cm2 + ratio * right.velum_opening_cm2);
+        self.init_piriform_fossa(
+            ratio1 * left.piriform_fossa_length_cm + ratio * right.piriform_fossa_length_cm,
+            ratio1 * left.piriform_fossa_volume_cm3 + ratio * right.piriform_fossa_volume_cm3,
+        );
         self.teeth_position_cm = ratio1 * left.teeth_position_cm + ratio * right.teeth_position_cm;
         self.tongue_tip_side_elevation = ratio1 * left.tongue_tip_side_elevation + ratio * right.tongue_tip_side_elevation;
     }
@@ -290,5 +367,18 @@ mod tests {
         let mut same = tube.clone();
         same.apply_geometry(&reference, &reference);
         assert_eq!(same, tube);
+    }
+
+    #[test]
+    fn piriform_fossa_and_sinuses_initialise_with_vtl_defaults() {
+        let mut tube = Tube::default();
+        assert_eq!(tube.fossa.len(), NUM_FOSSA);
+        assert_eq!(tube.sinuses.len(), NUM_SINUS);
+        let fossa_vol: f64 = tube.fossa.iter().map(|s| s.volume_cm3()).sum();
+        assert!((fossa_vol - DEFAULT_PIRIFORM_FOSSA_VOLUME_CM3).abs() < 1e-12);
+        tube.init_piriform_fossa(2.5, 1.5);
+        let fossa_vol2: f64 = tube.fossa.iter().map(|s| s.volume_cm3()).sum();
+        assert!((fossa_vol2 - 1.5).abs() < 1e-12);
+        assert!((tube.fossa[0].area_cm2 - 1.08).abs() < 1e-12);
     }
 }
