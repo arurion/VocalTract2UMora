@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { buildSlider, esc, group, segmented, type Slider, type View } from "./controls";
 import { consonantModel, consonantsChanged } from "./consonant-store";
+import { onSpeakerChange } from "./speaker-store";
 import { closure_area_cm2 } from "./wasm-pkg/vt2umora_wasm.js";
 import { drawShape, drawTriangle, pickVowel, type ShapeLayer, type TriangleVowel } from "./shape-plots";
 
@@ -32,7 +33,7 @@ const fix = (v: number, n: number) => v.toFixed(n);
 export function createConsonantView(): View {
   const el = document.getElementById("view-consonant")!;
   const $ = (id: string) => document.getElementById(id)!;
-  const model = consonantModel();
+  let model = consonantModel();
   const n = model.consonant_count;
   const names = Array.from({ length: n }, (_, i) => model.consonant_name(i));
   const paramNames = Array.from({ length: model.param_count }, (_, j) => model.param_name(j));
@@ -44,10 +45,11 @@ export function createConsonantView(): View {
 
   const sag = $("c-sag") as HTMLCanvasElement;
   const tri = $("c-tri") as HTMLCanvasElement;
-  const triVowels: TriangleVowel[] = VOWELS.map((v) => {
+  const readTriangle = (): TriangleVowel[] => VOWELS.map((v) => {
     const c = model.coords(v.id);
     return { id: v.id, label: v.label, tongue: [c[0], c[1]], lips: [c[2], c[3]] };
   });
+  let triVowels = readTriangle();
 
   // ---- controls ------------------------------------------------------------------------------
   const host = $("c-controls");
@@ -252,6 +254,15 @@ export function createConsonantView(): View {
   wipeBtn.addEventListener("click", () => { model.reset_all(); consonantsChanged(); load(); say("すべて初期値に戻しました"); });
 
   load();
+
+  // A new speaker file replaces the model in the store and frees the old one, so the handle held
+  // here would be dangling: read the new model and the vowel triangle again. (The store's own
+  // listener is registered first, so the new model exists when this runs.)
+  onSpeakerChange(() => {
+    model = consonantModel();
+    triVowels = readTriangle();
+    load();
+  });
 
   return {
     id: "consonant", title: "子音音素エディタ", subtitle: "基準形状を母音三角形で補間して子音の形をつくる", el,

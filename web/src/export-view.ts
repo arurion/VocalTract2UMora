@@ -3,6 +3,7 @@ import { builtin_list, new_assembler, plan_list } from "./wasm-pkg/vt2umora_wasm
 import { buildSlider, esc, group, segmented, type Slider, type View } from "./controls";
 import { runBatch, type Job, type Outcome } from "./batch-runner";
 import { consonantState } from "./consonant-store";
+import { currentSpeakerXml } from "./speaker-store";
 import { speakerGeometryForSynth } from "./geometry-store";
 import type { RenderSettings, Style } from "./batch-types";
 
@@ -161,7 +162,7 @@ export function createExportView(): View {
     const t0 = performance.now();
     try {
       const outcomes: Outcome[] = await runBatch({
-        jobs, settings, workers: st.workers, speaker: "", consonants: consonantState(), signal: running.signal,
+        jobs, settings, workers: st.workers, speaker: currentSpeakerXml(), consonants: consonantState(), signal: running.signal,
         onProgress(done, total, active) {
           const el_ = (performance.now() - t0) / 1000;
           const eta = done > 0 ? ` · あと約 ${fmtDuration((el_ / done) * (total - done))}` : "";

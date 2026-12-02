@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { geometry_info } from "./wasm-pkg/vt2umora_wasm.js";
 import { buildSlider, group, type Slider, type View } from "./controls";
-import { LIMITS, defaultGeometry, downloadJson, parseGeometry, presets, referenceGeometry, synthGeometry, type Geometry } from "./geometry";
+import { LIMITS, defaultGeometry, downloadJson, parseGeometry, presets, referenceGeometry, resetReferenceGeometry, synthGeometry, type Geometry } from "./geometry";
+import { currentSpeakerName, isCustomSpeaker, resetSpeakerFile, setSpeakerFile } from "./speaker-store";
 import { currentGeometry, setGeometry } from "./geometry-store";
 import { drawTract } from "./plots";
 
@@ -46,10 +47,10 @@ export function createGeometryView(onChange: () => void): View {
   const list = presets();
   const prow = document.createElement("div");
   prow.className = "btn-row";
-  for (const p of list) {
+  for (const [idx, p] of list.entries()) {
     const b = document.createElement("button");
     b.type = "button"; b.className = "btn"; b.textContent = p.label;
-    b.addEventListener("click", () => { g = { ...p.value }; sync(); say(""); changed(); });
+    b.addEventListener("click", () => { g = { ...presets()[idx].value }; sync(); say(""); changed(); });
     prow.appendChild(b);
   }
   presetGroup.sec.appendChild(prow);
@@ -91,7 +92,48 @@ export function createGeometryView(onChange: () => void): View {
   synthNote.className = "status";
   voice.sec.appendChild(synthNote);
 
-  host.append(shape.sec, nasal.sec, presetGroup.sec, voice.sec, file.sec);
+  const spkGroup = group("話者ファイル");
+  const spkNote = document.createElement("p");
+  spkNote.className = "status";
+  const spkStatus = document.createElement("p");
+  spkStatus.className = "status"; spkStatus.setAttribute("role", "status");
+  const spkRow = document.createElement("div");
+  spkRow.className = "btn-row";
+  const spkLoad = document.createElement("button");
+  spkLoad.type = "button"; spkLoad.className = "btn"; spkLoad.textContent = ".speaker を読み込む";
+  const spkReset = document.createElement("button");
+  spkReset.type = "button"; spkReset.className = "btn"; spkReset.textContent = "内蔵 JD3 に戻す";
+  const spkPicker = document.createElement("input");
+  spkPicker.id = "g-speaker-file";
+  spkPicker.type = "file"; spkPicker.accept = ".speaker,.xml,text/xml,application/xml"; spkPicker.hidden = true;
+  const paintSpeaker = () => {
+    const ref = referenceGeometry();
+    spkNote.textContent = `現在: ${currentSpeakerName()}(基準声道長 ${ref.tractLengthCm.toFixed(1)} cm)`;
+    spkReset.disabled = !isCustomSpeaker();
+  };
+  spkLoad.addEventListener("click", () => spkPicker.click());
+  spkPicker.addEventListener("change", async () => {
+    const f = spkPicker.files?.[0]; spkPicker.value = "";
+    if (!f) return;
+    try {
+      setSpeakerFile(f.name.replace(/\.speaker$/i, ""), await f.text());
+      resetReferenceGeometry();
+      g = defaultGeometry(); sync(); changed(); paintSpeaker();
+      spkStatus.textContent = `${f.name} を読み込みました。`; spkStatus.classList.remove("is-error");
+    } catch (e) {
+      spkStatus.textContent = String(e instanceof Error ? e.message : e); spkStatus.classList.add("is-error");
+    }
+  });
+  spkReset.addEventListener("click", () => {
+    resetSpeakerFile();
+    resetReferenceGeometry();
+    g = defaultGeometry(); sync(); changed(); paintSpeaker();
+    spkStatus.textContent = "内蔵 JD3 に戻しました。"; spkStatus.classList.remove("is-error");
+  });
+  spkRow.append(spkLoad, spkReset, spkPicker);
+  spkGroup.sec.append(spkNote, spkRow, spkStatus);
+  paintSpeaker();
+  host.append(shape.sec, nasal.sec, presetGroup.sec, voice.sec, spkGroup.sec, file.sec);
 
   const render = () => {
     if (el.hidden) return;
