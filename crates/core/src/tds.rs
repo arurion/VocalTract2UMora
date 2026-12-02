@@ -9,8 +9,8 @@
 //!
 //! Subset implemented here: oral chain with lip radiation, the nasal cavity (branching off at
 //! the last pharynx section, radiating at the nostrils) and turbulence noise sources
-//! (aspiration, fricatives, bursts). Not yet: sinuses, piriform fossa, radiation from the skin,
-//! transvelar coupling.
+//! (aspiration, fricatives, bursts), piriform fossa, and paranasal sinuses.
+//! Not yet: radiation from the skin, transvelar coupling.
 
 use crate::tube::*;
 use std::f64::consts::PI;
@@ -143,19 +143,28 @@ struct Sec {
 
 impl Sec {
     #[inline]
-    fn update_coeffs(&mut self, dt: f64, soft_walls: bool) {
+    fn update_coeffs(&mut self, dt: f64, soft_walls: bool, is_sinus: bool) {
         self.area = self.area.max(MIN_AREA_CM2);
-        self.volume = self.area * self.length;
-        let (mut a, mut b) = ((self.area / PI).sqrt(), (self.area / PI).sqrt());
-        if a < MIN_RADIUS_CM {
-            a = MIN_RADIUS_CM;
-            b = self.area / (PI * a);
-        }
-        self.l = AMBIENT_DENSITY * 0.5 * self.length / self.area;
-        self.c = self.volume / (AMBIENT_DENSITY * SOUND_VELOCITY * SOUND_VELOCITY);
-        self.r_visc = (2.0 * AIR_VISCOSITY * self.length * (a * a + b * b)) / (PI * a * a * a * b * b * b);
+        let surface = if is_sinus {
+            // Paranasal sinuses act as Helmholtz resonators (neck inertance/resistance, spherical cavity volume).
+            self.l = AMBIENT_DENSITY * (self.length / self.area);
+            self.c = self.volume / (AMBIENT_DENSITY * SOUND_VELOCITY * SOUND_VELOCITY);
+            self.r_visc = (8.0 * AIR_VISCOSITY * PI * self.length) / (self.area * self.area);
+            (4.0 * PI * ((3.0 * self.volume) / (4.0 * PI)).powf(2.0 / 3.0)).max(MIN_AREA_CM2)
+        } else {
+            self.volume = self.area * self.length;
+            let (mut a, mut b) = ((self.area / PI).sqrt(), (self.area / PI).sqrt());
+            if a < MIN_RADIUS_CM {
+                // Elliptical cross-section: much higher viscous resistance for narrow slits.
+                a = MIN_RADIUS_CM;
+                b = self.area / (PI * a);
+            }
+            self.l = AMBIENT_DENSITY * 0.5 * self.length / self.area;
+            self.c = self.volume / (AMBIENT_DENSITY * SOUND_VELOCITY * SOUND_VELOCITY);
+            self.r_visc = (2.0 * AIR_VISCOSITY * self.length * (a * a + b * b)) / (PI * a * a * a * b * b * b);
+            (2.0 * (self.area * PI).sqrt() * self.length).max(MIN_AREA_CM2)
+        };
         if soft_walls {
-            let surface = (2.0 * (self.area * PI).sqrt() * self.length).max(MIN_AREA_CM2);
             let rw = self.bw / surface;
             let lw = self.mw / surface;
             let cw = surface / self.kw;
@@ -212,8 +221,8 @@ pub struct Tds {
     rng: u64,
 }
 
-/// Sections of the network: oral chain followed by the nasal cavity.
-const NS: usize = NUM_SECTIONS + NUM_NOSE;
+/// Sections of the network: oral chain, nasal cavity, piriform fossa and paranasal sinuses.
+const NS: usize = NUM_SECTIONS + NUM_NOSE + NUM_FOSSA + NUM_SINUS;
 /// One inflow current per section + two radiation currents each at the mouth and the nostrils.
 const N: usize = NS + 4;
 const RES_CUR: usize = NS; // mouth: current through the radiation resistance
@@ -250,6 +259,8 @@ impl Tds {
     pub fn new(tube: &Tube, sample_rate: f64) -> Tds {
         assert_eq!(tube.sections.len(), NUM_SECTIONS);
         assert_eq!(tube.nose.len(), NUM_NOSE);
+        assert_eq!(tube.fossa.len(), NUM_FOSSA);
+        assert_eq!(tube.sinuses.len(), NUM_SINUS);
         let mut sec = vec![Sec::default(); NS];
         for (i, s) in sec.iter_mut().enumerate() {
             s.cur_in = Some(i);
@@ -260,10 +271,29 @@ impl Tds {
         sec[LAST_MOUTH].cur_out = [Some(RES_CUR), Some(IND_CUR)];
         sec[LAST_NOSE].cur_out = [Some(NOSE_RES_CUR), Some(NOSE_IND_CUR)];
         sec[LAST_PHARYNX].cur_out = [Some(FIRST_MOUTH), Some(FIRST_NOSE)];
+        // Piriform fossa branches off the lower pharynx and ends closed at `LAST_FOSSA`.
+        let fossa_src = FIRST_PHARYNX + FOSSA_COUPLING_SECTION;
+        sec[fossa_src].cur_out[1] = Some(FIRST_FOSSA);
+        sec[LAST_FOSSA].cur_out = [None, None];
+        // Four paranasal sinuses are closed Helmholtz resonators branching off the nasal cavity.
+        for (k, &ns_idx) in SINUS_COUPLING_SECTION.iter().enumerate() {
+            sec[FIRST_NOSE + ns_idx].cur_out[1] = Some(FIRST_SINUS + k);
+            sec[FIRST_SINUS + k].cur_out = [None, None];
+        }
 
         let mut cur = vec![Cur::default(); N];
         for (i, c) in cur.iter_mut().enumerate().take(NS) {
-            c.source = if i == 0 { None } else if i == FIRST_NOSE { Some(LAST_PHARYNX) } else { Some(i - 1) };
+            c.source = if i == 0 {
+                None
+            } else if i == FIRST_NOSE {
+                Some(LAST_PHARYNX)
+            } else if i == FIRST_FOSSA {
+                Some(fossa_src)
+            } else if i >= FIRST_SINUS {
+                Some(FIRST_NOSE + SINUS_COUPLING_SECTION[i - FIRST_SINUS])
+            } else {
+                Some(i - 1)
+            };
             c.target = Some(i);
         }
         for (i, src) in [(RES_CUR, LAST_MOUTH), (IND_CUR, LAST_MOUTH), (NOSE_RES_CUR, LAST_NOSE), (NOSE_IND_CUR, LAST_NOSE)] {
@@ -333,7 +363,7 @@ impl Tds {
                 s.mw = t.wall_mass;
                 s.bw = t.wall_resistance;
                 s.kw = t.wall_stiffness;
-                s.update_coeffs(dt, i != LOWER_GLOTTIS && i != UPPER_GLOTTIS);
+                s.update_coeffs(dt, i != LOWER_GLOTTIS && i != UPPER_GLOTTIS, false);
             }
         }
         for (k, t) in tube.nose.iter().enumerate() {
@@ -346,7 +376,34 @@ impl Tds {
                 s.mw = t.wall_mass;
                 s.bw = t.wall_resistance;
                 s.kw = t.wall_stiffness;
-                s.update_coeffs(dt, true);
+                s.update_coeffs(dt, true, false);
+            }
+        }
+        for (k, t) in tube.fossa.iter().enumerate() {
+            let s = &mut self.sec[FIRST_FOSSA + k];
+            s.articulator = t.articulator;
+            let area = t.area_cm2.max(MIN_AREA_CM2);
+            if s.area != area || s.length != t.length_cm || s.mw != t.wall_mass || s.bw != t.wall_resistance || s.kw != t.wall_stiffness {
+                s.area = area;
+                s.length = t.length_cm;
+                s.mw = t.wall_mass;
+                s.bw = t.wall_resistance;
+                s.kw = t.wall_stiffness;
+                s.update_coeffs(dt, true, false);
+            }
+        }
+        for (k, t) in tube.sinuses.iter().enumerate() {
+            let s = &mut self.sec[FIRST_SINUS + k];
+            s.articulator = Articulator::Other;
+            let area = t.area_cm2.max(MIN_AREA_CM2);
+            if s.area != area || s.length != t.length_cm || s.volume != t.volume_cm3 || s.mw != t.wall_mass || s.bw != t.wall_resistance || s.kw != t.wall_stiffness {
+                s.area = area;
+                s.length = t.length_cm;
+                s.volume = t.volume_cm3;
+                s.mw = t.wall_mass;
+                s.bw = t.wall_resistance;
+                s.kw = t.wall_stiffness;
+                s.update_coeffs(dt, true, true);
             }
         }
     }
@@ -370,7 +427,7 @@ impl Tds {
             if s.length != length_cm[k] || s.area != area {
                 s.length = length_cm[k];
                 s.area = area;
-                s.update_coeffs(dt, false);
+                s.update_coeffs(dt, false, false);
             }
         }
     }
@@ -1040,5 +1097,46 @@ mod tests {
         assert!((ratio - 16.9 / 11.5).abs() < 0.05 * (16.9 / 11.5), "F1 ratio {ratio} (expected about {})", 16.9 / 11.5);
         let ratio2 = f_child[1] / f_ref[1];
         assert!((ratio2 - 16.9 / 11.5).abs() < 0.05 * (16.9 / 11.5), "F2 ratio {ratio2}");
+    }
+
+    #[test]
+    fn piriform_fossa_and_sinuses_match_vtl_impulse_and_keep_fill_in_zero() {
+        let sp = crate::speaker::Speaker::from_xml(include_str!("../../../resources/JD3.speaker")).unwrap();
+        let mut vt = crate::vocal_tract::VocalTract::from_speaker(&sp);
+        let mut run = |shape: &str, velum: Option<f64>| {
+            let sh = sp.shapes.iter().find(|s| s.name == shape).unwrap();
+            vt.set_params(&sh.params);
+            vt.calculate_all();
+            let mut tube = vt.get_tube();
+            tube.set_glottis_area(0.05);
+            if let Some(v) = velum { tube.set_velum_opening(v); }
+            assert!((tube.piriform_fossa_length_cm - 2.5).abs() < 1e-9);
+            assert!((tube.piriform_fossa_volume_cm3 - 1.5).abs() < 1e-9);
+            let mut tds = Tds::new(&tube, 44100.0);
+            tds.generate_noise = false;
+            tds.set_flow_source(1000.0, FIRST_PHARYNX);
+            let mut out = Vec::new();
+            for k in 0..=300 {
+                let y = tds.step();
+                if matches!(k, 50 | 100 | 150 | 200 | 300) {
+                    out.push((k, y));
+                }
+                tds.set_flow_source(0.0, FIRST_PHARYNX);
+            }
+            out
+        };
+        // Native VTL TdsModel (piriformFossa=true, radiationFromSkin=false) reference points:
+        let a_ref = [(50, -148.477), (100, -33.546), (150, -67.923), (200, 7.849), (300, 8.854)];
+        let a = run("a", None);
+        for ((k, got), (rk, exp)) in a.iter().zip(a_ref) {
+            assert_eq!(*k, rk);
+            assert!((got - exp).abs() < 0.2, "/a/ k={k}: got {got} vs VTL {exp}");
+        }
+        let m_ref = [(50, -6.926), (100, 12.980), (150, -25.613), (200, -53.962), (300, 30.899)];
+        let m = run("ll-labial-closure(a)", Some(1.0));
+        for ((k, got), (rk, exp)) in m.iter().zip(m_ref) {
+            assert_eq!(*k, rk);
+            assert!((got - exp).abs() < 0.3, "/m/ k={k}: got {got} vs VTL {exp}");
+        }
     }
 }

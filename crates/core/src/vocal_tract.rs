@@ -1744,6 +1744,7 @@ impl VocalTract {
         tube.teeth_position_cm = self.incisor_pos_cm;
         tube.tongue_tip_side_elevation = self.param[TS3].x;
         tube.init_nasal_cavity(self.anatomy.nasal_cavity_length);
+        tube.init_piriform_fossa(self.anatomy.piriform_fossa_length, self.anatomy.piriform_fossa_volume);
         tube.set_velum_opening(self.nasal_port_area_cm2);
         if let Some(g) = self.geometry {
             tube.apply_geometry(&self.reference_geometry, &g.clamped());
