@@ -202,6 +202,16 @@ pub struct VocalTract {
     pub reference_geometry: crate::geometry::SpeakerGeometry,
     /// Another speaker geometry for the acoustic tube (`None`: that of the speaker file).
     pub geometry: Option<crate::geometry::SpeakerGeometry>,
+    cuts_scratch: Vec<CrossProfileCut>,
+    tri_cuts_scratch: Vec<(P2, P2, P2)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CrossProfileCut {
+    p0: P2,
+    p1: P2,
+    n: P2,
+    global: usize,
 }
 
 impl VocalTract {
@@ -244,6 +254,8 @@ impl VocalTract {
             narrow_lip_corner_path: LineStrip3D::new(),
             reference_geometry: crate::geometry::SpeakerGeometry::default(),
             geometry: None,
+            cuts_scratch: Vec::with_capacity(256),
+            tri_cuts_scratch: Vec::with_capacity(64),
         };
         vt.init_surface_grids();
         vt.init_larynx();
@@ -830,7 +842,7 @@ impl VocalTract {
                     h = 0.0;
                 } else {
                     new_z = m.z - h;
-                    if new_z > min_z { new_z = min_z; } else { min_z = new_z; }
+                    if new_z < min_z { min_z = new_z; }
                     h = m.z - min_z;
                 }
             } else {
@@ -953,22 +965,24 @@ impl VocalTract {
             si::LOWER_COVER, si::LOWER_TEETH, si::LOWER_LIP, si::EPIGLOTTIS,
             si::LEFT_COVER, si::RADIATION,
         ];
-        struct Cut { p0: P2, p1: P2, n: P2, global: usize }
-
         let mut upper_surf = [-1i32; N];
         let mut lower_surf = [-1i32; N];
         for i in 0..N {
             upper[i] = EXTREME_PROFILE_VALUE;
             lower[i] = -EXTREME_PROFILE_VALUE;
         }
-        let mut cuts: Vec<Cut> = Vec::new();
+        let mut cuts = std::mem::take(&mut self.cuts_scratch);
+        cuts.clear();
+        let mut tri_cuts = std::mem::take(&mut self.tri_cuts_scratch);
         for &g in profile_surfaces.iter() {
             if consider_tongue || (g != si::UVULA && g != si::EPIGLOTTIS) {
                 let s = &mut self.surface[g];
                 s.prepare_intersection(p, v);
-                for (p0, p1, n) in s.cut_triangles() {
+                tri_cuts.clear();
+                s.cut_triangles_into(&mut tri_cuts);
+                for &(p0, p1, n) in &tri_cuts {
                     if cuts.len() < MAX_CUTS && p0.y < MAX_PROFILE_VALUE && p1.y < MAX_PROFILE_VALUE && p1.y > MIN_PROFILE_VALUE {
-                        cuts.push(Cut { p0, p1, n, global: g });
+                        cuts.push(CrossProfileCut { p0, p1, n, global: g });
                     }
                 }
             }
@@ -1222,6 +1236,8 @@ impl VocalTract {
         } else if has_tongue {
             articulator = Articulator::Tongue;
         }
+        self.cuts_scratch = cuts;
+        self.tri_cuts_scratch = tri_cuts;
         articulator
     }
 

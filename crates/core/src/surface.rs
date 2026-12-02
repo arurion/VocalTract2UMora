@@ -24,14 +24,15 @@ pub struct Surface {
     edge_vertex: Vec<[usize; 2]>,
     // intersection state
     v_side: Vec<i8>,
-    v_tested: Vec<bool>,
-    e_tested: Vec<bool>,
+    e_gen: Vec<u32>,
+    cut_gen: u32,
     e_hit: Vec<bool>,
     e_point: Vec<P2>,
     line_point: P2,
     left_line_point: P2,
     right_line_point: P2,
     line_vector: P2,
+    has_potential_cuts: bool,
     /// For each pair of neighbouring ribs: whether the cutting line may cross it.
     rib_pair_mixed: Vec<bool>,
     /// Bounds of the vertices in the xy plane, recomputed lazily after vertices changed.
@@ -89,8 +90,8 @@ impl Surface {
         self.tri_edge = te;
         self.edge_vertex = edges;
         self.v_side = vec![0; num_vertices];
-        self.v_tested = vec![false; num_vertices];
-        self.e_tested = vec![false; num_edges];
+        self.e_gen = vec![0; num_edges];
+        self.cut_gen = 0;
         self.e_hit = vec![false; num_edges];
         self.e_point = vec![P2::default(); num_edges];
     }
@@ -114,21 +115,13 @@ impl Surface {
     /// Copies the vertex positions of another surface with identical topology.
     pub fn copy_vertices_from(&mut self, other: &Surface) {
         self.vertices.clone_from(&other.vertices);
+        self.bounds_dirty = true;
     }
 
     /// Prepares the intersection with the vertical plane through `q` along direction `v`.
     pub fn prepare_intersection(&mut self, q: P2, mut v: P2) {
         const EPS: f64 = 0.000001;
-        for t in self.v_tested.iter_mut() { *t = false; }
-        for t in self.e_tested.iter_mut() { *t = false; }
         v.normalize();
-        self.line_vector = v;
-        self.line_point = q;
-        let n = p2(-v.y, v.x);
-        self.left_line_point = q + n * EPS;
-        self.right_line_point = q - n * EPS;
-        let (nr, np) = (self.num_ribs, self.num_rib_points);
-        self.rib_pair_mixed.clear();
         // A line that misses the bounding rectangle of the whole surface cannot cut it.
         if self.bounds_dirty {
             self.bounds = self.bounds_xy();
@@ -139,11 +132,34 @@ impl Surface {
         let side = |x: f64, y: f64| (x - q.x) * v.y - (y - q.y) * v.x;
         let corners = [side(x0 - MARGIN, y0 - MARGIN), side(x1 + MARGIN, y0 - MARGIN), side(x0 - MARGIN, y1 + MARGIN), side(x1 + MARGIN, y1 + MARGIN)];
         if corners.iter().all(|&c| c > 0.0) || corners.iter().all(|&c| c < 0.0) {
-            self.rib_pair_mixed.resize(nr.saturating_sub(1), false);
+            self.has_potential_cuts = false;
             return;
         }
+        self.has_potential_cuts = true;
+        if self.cut_gen == u32::MAX {
+            self.e_gen.fill(0);
+            self.cut_gen = 1;
+        } else {
+            self.cut_gen += 1;
+        }
+        self.line_vector = v;
+        self.line_point = q;
+        let n = p2(-v.y, v.x);
+        let left = q + n * EPS;
+        let right = q - n * EPS;
+        self.left_line_point = left;
+        self.right_line_point = right;
+        let (nr, np) = (self.num_ribs, self.num_rib_points);
+        self.rib_pair_mixed.clear();
         // Side of every vertex, then which rib pairs can be cut at all.
-        for vi in 0..self.vertices.len() { self.side_of(vi); }
+        for (vi, c) in self.vertices.iter().enumerate() {
+            let mut s = 0i8;
+            let dl = (c.x - left.x) * v.y - (c.y - left.y) * v.x;
+            if dl < 0.0 { s = -1; }
+            let dr = (c.x - right.x) * v.y - (c.y - right.y) * v.x;
+            if dr > 0.0 { s = 1; }
+            self.v_side[vi] = s;
+        }
         for i in 0..nr.saturating_sub(1) {
             let sides = &self.v_side[i * np..(i + 2) * np];
             let all_pos = sides.iter().all(|&s| s > 0);
@@ -152,9 +168,9 @@ impl Surface {
         }
     }
 
-    /// All triangles cut by the prepared plane, in triangle order: (end points of the cut, normal).
-    pub fn cut_triangles(&mut self) -> Vec<(P2, P2, P2)> {
-        let mut out = Vec::new();
+    /// Appends all triangles cut by the prepared plane into `out`, in triangle order.
+    pub fn cut_triangles_into(&mut self, out: &mut Vec<(P2, P2, P2)>) {
+        if !self.has_potential_cuts { return; }
         let per_pair = 2 * self.num_rib_points.saturating_sub(1);
         for i in 0..self.rib_pair_mixed.len() {
             if !self.rib_pair_mixed[i] { continue; }
@@ -162,27 +178,20 @@ impl Surface {
                 if let Some(r) = self.triangle_intersection(t) { out.push(r); }
             }
         }
+    }
+
+    /// All triangles cut by the prepared plane, in triangle order: (end points of the cut, normal).
+    pub fn cut_triangles(&mut self) -> Vec<(P2, P2, P2)> {
+        let mut out = Vec::new();
+        self.cut_triangles_into(&mut out);
         out
     }
 
-    fn side_of(&mut self, vi: usize) {
-        if self.v_tested[vi] { return; }
-        self.v_tested[vi] = true;
-        self.v_side[vi] = 0;
-        let c = self.vertices[vi];
-        let lv = self.line_vector;
-        let dl = (c.x - self.left_line_point.x) * lv.y - (c.y - self.left_line_point.y) * lv.x;
-        if dl < 0.0 { self.v_side[vi] = -1; }
-        let dr = (c.x - self.right_line_point.x) * lv.y - (c.y - self.right_line_point.y) * lv.x;
-        if dr > 0.0 { self.v_side[vi] = 1; }
-    }
-
+    #[inline]
     fn edge_intersection(&mut self, ei: usize) -> bool {
-        if self.e_tested[ei] { return self.e_hit[ei]; }
-        self.e_tested[ei] = true;
+        if self.e_gen[ei] == self.cut_gen { return self.e_hit[ei]; }
+        self.e_gen[ei] = self.cut_gen;
         let [v0, v1] = self.edge_vertex[ei];
-        self.side_of(v0);
-        self.side_of(v1);
         self.e_hit[ei] = false;
         let (s0, s1) = (self.v_side[v0], self.v_side[v1]);
         if (s0 >= 0 && s1 <= 0) || (s0 <= 0 && s1 >= 0) {
@@ -209,12 +218,10 @@ impl Surface {
     /// Intersection of triangle `index` with the prepared plane: the end points of the cut
     /// segment and the triangle normal in plane coordinates, or `None` if it is not cut.
     pub fn triangle_intersection(&mut self, index: usize) -> Option<(P2, P2, P2)> {
+        if !self.has_potential_cuts { return None; }
         // Quick reject: if all three vertices lie strictly on the same side of the cutting line,
         // none of the edges crosses it (the edge test needs `s0 >= 0 && s1 <= 0` or the reverse).
         let [a, b, c] = self.tri_vertex[index];
-        self.side_of(a);
-        self.side_of(b);
-        self.side_of(c);
         let (sa, sb, sc) = (self.v_side[a], self.v_side[b], self.v_side[c]);
         if (sa > 0 && sb > 0 && sc > 0) || (sa < 0 && sb < 0 && sc < 0) { return None; }
         let [e0, e1, e2] = self.tri_edge[index];
