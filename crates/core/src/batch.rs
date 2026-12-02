@@ -323,7 +323,7 @@ mod tests {
         assert!(starts.windows(2).all(|w| w[1] > w[0] + 200.0), "note starts {starts:?}");
         for e in &r.entries {
             assert!(e.overlap < e.preutterance && e.preutterance < e.consonant, "{e:?}");
-            assert!(e.cutoff < 0.0 && e.offset + e.consonant < total_ms + e.cutoff + 1.0, "{e:?} of {total_ms} ms");
+            assert!(e.cutoff < 0.0 && e.consonant < -e.cutoff && e.offset - e.cutoff <= total_ms + 1.0, "{e:?} of {total_ms} ms");
             assert_eq!(e.wav, "001_kasata.wav");
         }
         assert_eq!(r.entries[1].alias, "さ");
@@ -375,7 +375,7 @@ mod tests {
         let total_ms = (line.wav.len() as f64 - 44.0) / 2.0 / 44.1;
         for e in &line.entries {
             assert!(e.offset >= 0.0 && e.preutterance >= 1.0 && e.overlap >= 0.0 && e.overlap < e.preutterance, "{e:?}");
-            assert!(e.cutoff < 0.0 && e.offset + e.consonant < total_ms + e.cutoff + 1.0, "{e:?} of {total_ms} ms");
+            assert!(e.cutoff < 0.0 && e.consonant < -e.cutoff && e.offset - e.cutoff <= total_ms + 1.0, "{e:?} of {total_ms} ms");
         }
         // Every ん / ン is audible: its steady part has a level comparable to the vowels.
         let samples: Vec<f64> = line.wav[44..].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f64).collect();
@@ -393,7 +393,7 @@ mod tests {
         // The nasal segments end with the nasal: the right blank does not reach the next mora.
         let nasal = &line.entries[1];
         let next = &line.entries[2];
-        assert!(total_ms + nasal.cutoff <= next.offset + next.preutterance, "{nasal:?} {next:?}");
+        assert!(nasal.offset - nasal.cutoff <= next.offset + next.preutterance, "{nasal:?} {next:?}");
     }
 
     /// A line of the Kurosu 8-mora structure (one consonant per section, vowels rotated; a
@@ -444,7 +444,7 @@ mod tests {
 
     fn sane(e: &OtoEntry, total_ms: f64) {
         assert!(e.offset >= 0.0 && e.preutterance >= 1.0 && e.overlap >= 0.0 && e.overlap < e.preutterance, "{e:?}");
-        assert!(e.cutoff < 0.0 && e.offset + e.consonant <= total_ms + e.cutoff + 1.0, "{e:?} of {total_ms} ms");
+        assert!(e.cutoff < 0.0 && e.consonant < -e.cutoff && e.offset - e.cutoff <= total_ms + 1.0, "{e:?} of {total_ms} ms");
         assert!(e.consonant >= e.preutterance - 1e-9, "{e:?}");
     }
 
@@ -460,7 +460,7 @@ mod tests {
         assert!(ka.preutterance > head.preutterance + 50.0, "{ka:?} {head:?}");
         // The segment of "あ ん" ends with the nasal.
         let nasal = &entries[4];
-        let len = total + nasal.cutoff - nasal.offset; // the kept part of the file
+        let len = -nasal.cutoff; // the kept part of the segment from offset
         assert!(nasal.preutterance > 90.0 && (250.0..420.0).contains(&len), "{nasal:?}: {len} ms kept");
     }
 
@@ -474,7 +474,7 @@ mod tests {
         let vc = entries.iter().find(|e| e.alias == "a k").unwrap();
         let cv = entries.iter().find(|e| e.alias == "か").unwrap();
         assert!(vc.preutterance < 130.0 && vc.overlap <= vc.preutterance / 3.0 + 0.5, "{vc:?}");
-        assert!(total + vc.cutoff < cv.offset + cv.preutterance + 5.0, "VC reaches into the vowel: {vc:?} {cv:?}");
+        assert!(vc.offset - vc.cutoff < cv.offset + cv.preutterance + 5.0, "VC reaches into the vowel: {vc:?} {cv:?}");
     }
 
     #[test]
