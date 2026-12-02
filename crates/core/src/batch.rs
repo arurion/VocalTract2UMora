@@ -57,6 +57,41 @@ pub struct ListLine {
     pub morae: Result<Vec<Mora>, String>,
 }
 
+/// Suggests a voicebank style (`Single`, `Vcv`, `Cvvc`) from a recording list's structure.
+pub fn suggest_style(text: &str) -> OtoStyle {
+    let mut header_cvvc = false;
+    let mut header_vcv = false;
+    let mut header_single = false;
+    let mut valid_lines = 0usize;
+    let mut single_mora_lines = 0usize;
+    let mut has_ascii_coda = false;
+    for raw in text.lines() {
+        let t = raw.trim();
+        if t.is_empty() { continue; }
+        if let Some(comment) = t.strip_prefix('#') {
+            let low = comment.to_ascii_lowercase();
+            if low.contains("cvvc") { header_cvvc = true; }
+            else if low.contains("vcv") || comment.contains("連続音") { header_vcv = true; }
+            else if low.contains("single") || comment.contains("単独音") { header_single = true; }
+            continue;
+        }
+        // Detect trailing ASCII consonant cues such as Kurosu `…かんk` or VC `a k`.
+        if t.chars().last().is_some_and(|c| c.is_ascii_alphabetic() && c != 'R') {
+            has_ascii_coda = true;
+        }
+        if let Ok(morae) = split_morae(t) {
+            valid_lines += 1;
+            let count = morae.iter().filter(|m| m.kana != "_").count();
+            if count <= 1 { single_mora_lines += 1; }
+        }
+    }
+    if has_ascii_coda || header_cvvc { return OtoStyle::Cvvc; }
+    if valid_lines > 0 && single_mora_lines * 5 >= valid_lines * 4 { return OtoStyle::Single; }
+    if valid_lines == 0 && header_single { return OtoStyle::Single; }
+    if header_vcv || valid_lines > 0 { return OtoStyle::Vcv; }
+    OtoStyle::Vcv
+}
+
 /// Reads a recording list (see the module documentation).
 pub fn parse_list(text: &str) -> Vec<ListLine> {
     text.lines().enumerate().filter_map(|(i, raw)| {
@@ -547,5 +582,18 @@ mod tests {
         assert_eq!(&z[0..4], b"PK\x03\x04");
         assert!(z.windows(7).any(|w| w == b"oto.ini"));
         assert!(z.windows(13).any(|w| w == b"character.txt"));
+    }
+
+    #[test]
+    fn suggests_style_from_list_contents() {
+        assert_eq!(suggest_style("あ\nい\nう\nか\nき\n"), OtoStyle::Single);
+        assert_eq!(suggest_style(&crate::lists::kurosu8_list()), OtoStyle::Vcv);
+        assert_eq!(suggest_style("_あかいかんk\n_さしすせそ\n"), OtoStyle::Cvvc);
+        assert_eq!(suggest_style("# CVVC 録音リスト\n_あかさたな\n"), OtoStyle::Cvvc);
+        // Edge cases (Claude): empty and comment-only lists, a mixed list, a Single list with rests.
+        assert_eq!(suggest_style(""), OtoStyle::Vcv);
+        assert_eq!(suggest_style("# 単独音\n"), OtoStyle::Single);
+        assert_eq!(suggest_style("あ\nい\n_あかさ\n"), OtoStyle::Vcv);
+        assert_eq!(suggest_style("_あ\n_い\n_う\n_え\n_お\n"), OtoStyle::Single);
     }
 }
