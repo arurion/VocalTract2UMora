@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { builtin_list, new_assembler, plan_list } from "./wasm-pkg/vt2umora_wasm.js";
+import { builtin_list, new_assembler, plan_list, suggest_list_style } from "./wasm-pkg/vt2umora_wasm.js";
 import { buildSlider, esc, group, segmented, type Slider, type View } from "./controls";
 import { runBatch, type Job, type Outcome } from "./batch-runner";
 import { consonantState } from "./consonant-store";
@@ -110,12 +110,29 @@ export function createExportView(): View {
   const picker = document.createElement("input");
   picker.type = "file"; picker.accept = ".txt,text/plain"; picker.hidden = true;
   $("e-load").addEventListener("click", () => picker.click());
+  const applySuggestedStyle = (detected: Style) => {
+    if (st.style !== detected) {
+      st.style = detected;
+      styleSeg.paint();
+      hint();
+    }
+  };
   picker.addEventListener("change", async () => {
     const f = picker.files?.[0]; picker.value = "";
     if (!f || running) return;
-    list.value = await f.text(); refreshList();
+    list.value = await f.text();
+    const detected = suggest_list_style(list.value) as Style;
+    applySuggestedStyle(detected);
+    refreshList();
+    const label = STYLES.find((s) => s.id === detected)?.label ?? detected;
+    info.textContent += ` · 形式を「${label}」と判定`;
   });
-  $("e-builtin").addEventListener("click", () => { if (!running) { list.value = builtin_list(); refreshList(); } });
+  $("e-builtin").addEventListener("click", () => {
+    if (running) return;
+    list.value = builtin_list();
+    applySuggestedStyle(suggest_list_style(list.value) as Style);
+    refreshList();
+  });
   el.appendChild(picker);
 
   // ---- progress ------------------------------------------------------------------------------

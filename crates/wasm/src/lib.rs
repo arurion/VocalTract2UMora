@@ -134,6 +134,16 @@ pub fn builtin_list() -> String {
     vt2umora_core::lists::kurosu8_list()
 }
 
+/// Suggests `"single"`, `"vcv"` or `"cvvc"` from a recording list's structure.
+#[wasm_bindgen]
+pub fn suggest_list_style(text: &str) -> String {
+    match batch::suggest_style(text) {
+        OtoStyle::Single => "single",
+        OtoStyle::Vcv => "vcv",
+        OtoStyle::Cvvc => "cvvc",
+    }.to_string()
+}
+
 /// A recording list read line by line: which lines are usable and why the others are not.
 #[wasm_bindgen]
 pub struct ListPlan {
