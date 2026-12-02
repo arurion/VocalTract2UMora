@@ -37,15 +37,38 @@ export function drawShape(c: HTMLCanvasElement, main: ShapeLayer, refs: { layer:
   line(ctx, main.lower, xy);
 
   ctx.font = FONT; ctx.textBaseline = "middle";
-  for (const [ri, r] of refs.entries()) {
+  const labels: { tx: number; ty: number; x: number; y: number; text: string }[] = [];
+  for (const r of refs) {
     ctx.setLineDash([4, 4]); ctx.strokeStyle = col.axis; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.85;
     line(ctx, r.layer.tongue, xy);
     ctx.setLineDash([]); ctx.globalAlpha = 1;
     const n = r.layer.tongue.length;
     if (n >= 2) {
       const [tx, ty] = xy(r.layer.tongue[n - 2], r.layer.tongue[n - 1]);
-      ctx.fillStyle = col.axis; ctx.textAlign = "left"; ctx.fillText(r.label, tx + 6, ty + (ri - (refs.length - 1) / 2) * 14);
+      const tw = ctx.measureText(r.label).width;
+      const x = Math.max(m, Math.min(W - m - tw, tx + 6));
+      labels.push({ tx, ty, x, y: ty, text: r.label });
     }
+  }
+  const MIN_GAP = 16;
+  const minY = m + 6, maxY = H - 22;
+  labels.sort((a, b) => a.y - b.y);
+  for (let i = 0; i < labels.length; i++) {
+    labels[i].y = Math.max(minY, Math.min(maxY, labels[i].y));
+    if (i > 0 && labels[i].y < labels[i - 1].y + MIN_GAP) labels[i].y = labels[i - 1].y + MIN_GAP;
+  }
+  for (let i = labels.length - 1; i >= 0; i--) {
+    if (labels[i].y > maxY) labels[i].y = maxY;
+    if (i > 0 && labels[i - 1].y > labels[i].y - MIN_GAP) labels[i - 1].y = labels[i].y - MIN_GAP;
+  }
+  for (const lb of labels) {
+    if (Math.hypot(lb.x - lb.tx, lb.y - lb.ty) > 10) {
+      ctx.strokeStyle = col.axis; ctx.lineWidth = 1; ctx.globalAlpha = 0.6;
+      ctx.beginPath(); ctx.moveTo(lb.tx, lb.ty); ctx.lineTo(lb.x - 2, lb.y); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = col.axis; ctx.textAlign = "left";
+    ctx.fillText(lb.text, lb.x, lb.y);
   }
 
   ctx.strokeStyle = col.line; ctx.lineWidth = 4;
