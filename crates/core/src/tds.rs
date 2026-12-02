@@ -128,16 +128,50 @@ fn noise_sample(s: &mut NoiseSource, threshold: f64, position: u64, dt: f64, rng
 struct Sec {
     area: f64, length: f64, volume: f64,
     pressure: f64, pressure_rate: f64,
-    l: f64, c: f64, r: [f64; 2],
+    l: f64, c: f64, r_visc: f64, r: [f64; 2],
     mw: f64, bw: f64, kw: f64,
     wall_current: f64, wall_current_rate: f64, wall_current_rate2: f64,
     alpha: f64, beta: f64,
+    wall_k1: f64, wall_kr1: f64, wall_kr2: f64,
     d: f64, e: f64,
     cur_in: Option<usize>,
     cur_out: [Option<usize>; 2],
     pos: f64,
     articulator: Articulator,
     dipole: NoiseSource,
+}
+
+impl Sec {
+    #[inline]
+    fn update_coeffs(&mut self, dt: f64, soft_walls: bool) {
+        self.area = self.area.max(MIN_AREA_CM2);
+        self.volume = self.area * self.length;
+        let (mut a, mut b) = ((self.area / PI).sqrt(), (self.area / PI).sqrt());
+        if a < MIN_RADIUS_CM {
+            a = MIN_RADIUS_CM;
+            b = self.area / (PI * a);
+        }
+        self.l = AMBIENT_DENSITY * 0.5 * self.length / self.area;
+        self.c = self.volume / (AMBIENT_DENSITY * SOUND_VELOCITY * SOUND_VELOCITY);
+        self.r_visc = (2.0 * AIR_VISCOSITY * self.length * (a * a + b * b)) / (PI * a * a * a * b * b * b);
+        if soft_walls {
+            let surface = (2.0 * (self.area * PI).sqrt() * self.length).max(MIN_AREA_CM2);
+            let rw = self.bw / surface;
+            let lw = self.mw / surface;
+            let cw = surface / self.kw;
+            let k1 = lw / (dt * dt * THETA * THETA) + rw / (dt * THETA);
+            self.alpha = 1.0 / (k1 + 1.0 / cw);
+            self.wall_k1 = k1;
+            self.wall_kr1 = lw * (THETA1 / THETA + 1.0) / (dt * THETA) + rw * (THETA1 / THETA);
+            self.wall_kr2 = lw * (THETA1 / THETA);
+        } else {
+            self.alpha = 0.0;
+            self.wall_k1 = 0.0;
+            self.wall_kr1 = 0.0;
+            self.wall_kr2 = 0.0;
+        }
+        self.e = dt * THETA / (self.c + self.alpha);
+    }
 }
 
 #[derive(Clone, Default)]
@@ -152,6 +186,7 @@ struct Cur {
 
 pub struct Tds {
     dt: f64,
+    noise_filter: f64,
     sec: Vec<Sec>,
     cur: Vec<Cur>,
     /// Dense storage, but only the symbolic pattern is ever read or written.
@@ -255,8 +290,11 @@ impl Tds {
         let row_lists: Vec<Vec<usize>> = (0..N).map(|i| (0..i).filter(|&j| padj[i][j]).collect()).collect();
         let col_lists: Vec<Vec<usize>> = (0..N).map(|k| (k + 1..N).filter(|&i| padj[i][k]).collect()).collect();
 
+        let dt = 1.0 / sample_rate;
         let mut t = Tds {
-            dt: 1.0 / sample_rate, sec, cur,
+            dt,
+            noise_filter: (-2.0 * PI * NOISE_CUTOFF_FREQ * dt).exp(),
+            sec, cur,
             matrix: vec![0.0; N * N], rhs: vec![0.0; N], fact: vec![0.0; N * N], flow: vec![0.0; N],
             perm, row_lists, col_lists,
             flow_source_amp: 0.0, flow_source_section: None,
@@ -271,29 +309,45 @@ impl Tds {
 
     /// Copies the geometry and wall properties of the tube into the simulation state.
     pub fn set_tube(&mut self, tube: &Tube) {
-        let pos = tube.positions();
         self.teeth_position = tube.teeth_position_cm;
         self.aspiration_db = tube.aspiration_strength_db;
         self.tongue_tip_elevation = tube.tongue_tip_side_elevation;
-        for (i, (s, t)) in self.sec.iter_mut().zip(&tube.sections).enumerate() {
-            s.pos = pos[i];
+        let dt = self.dt;
+        let mut p = 0.0;
+        for i in (0..FIRST_PHARYNX).rev() {
+            p -= tube.sections[i].length_cm;
+            self.sec[i].pos = p;
+        }
+        let mut p = 0.0;
+        for (i, t) in tube.sections.iter().enumerate() {
+            let s = &mut self.sec[i];
+            if i >= FIRST_PHARYNX {
+                s.pos = p;
+                p += t.length_cm;
+            }
             s.articulator = t.articulator;
-            s.area = t.area_cm2.max(MIN_AREA_CM2);
-            s.length = t.length_cm;
-            s.volume = s.area * s.length;
-            s.mw = t.wall_mass;
-            s.bw = t.wall_resistance;
-            s.kw = t.wall_stiffness;
+            let area = t.area_cm2.max(MIN_AREA_CM2);
+            if s.area != area || s.length != t.length_cm || s.mw != t.wall_mass || s.bw != t.wall_resistance || s.kw != t.wall_stiffness {
+                s.area = area;
+                s.length = t.length_cm;
+                s.mw = t.wall_mass;
+                s.bw = t.wall_resistance;
+                s.kw = t.wall_stiffness;
+                s.update_coeffs(dt, i != LOWER_GLOTTIS && i != UPPER_GLOTTIS);
+            }
         }
         for (k, t) in tube.nose.iter().enumerate() {
             let s = &mut self.sec[FIRST_NOSE + k];
             s.articulator = t.articulator;
-            s.area = t.area_cm2.max(MIN_AREA_CM2);
-            s.length = t.length_cm;
-            s.volume = s.area * s.length;
-            s.mw = t.wall_mass;
-            s.bw = t.wall_resistance;
-            s.kw = t.wall_stiffness;
+            let area = t.area_cm2.max(MIN_AREA_CM2);
+            if s.area != area || s.length != t.length_cm || s.mw != t.wall_mass || s.bw != t.wall_resistance || s.kw != t.wall_stiffness {
+                s.area = area;
+                s.length = t.length_cm;
+                s.mw = t.wall_mass;
+                s.bw = t.wall_resistance;
+                s.kw = t.wall_stiffness;
+                s.update_coeffs(dt, true);
+            }
         }
     }
 
@@ -309,11 +363,15 @@ impl Tds {
 
     /// Updates only the two glottal sections (called every sample by the synthesizer).
     pub fn set_glottis(&mut self, length_cm: [f64; 2], area_cm2: [f64; 2]) {
+        let dt = self.dt;
         for (k, i) in [LOWER_GLOTTIS, UPPER_GLOTTIS].into_iter().enumerate() {
             let s = &mut self.sec[i];
-            s.length = length_cm[k];
-            s.area = area_cm2[k].max(MIN_AREA_CM2);
-            s.volume = s.area * s.length;
+            let area = area_cm2[k].max(MIN_AREA_CM2);
+            if s.length != length_cm[k] || s.area != area {
+                s.length = length_cm[k];
+                s.area = area;
+                s.update_coeffs(dt, false);
+            }
         }
     }
 
@@ -357,37 +415,17 @@ impl Tds {
 
     fn prepare(&mut self) {
         let dt = self.dt;
-        for s in &mut self.sec {
-            if s.area < MIN_AREA_CM2 { s.area = MIN_AREA_CM2; }
-            let circ = 2.0 * (s.area * PI).sqrt();
-            let (mut a, mut b) = ((s.area / PI).sqrt(), (s.area / PI).sqrt());
-            if a < MIN_RADIUS_CM {
-                // Elliptical cross-section: much higher viscous resistance for narrow slits.
-                a = MIN_RADIUS_CM;
-                b = s.area / (PI * a);
+        for (i, s) in self.sec.iter_mut().enumerate() {
+            s.r[0] = s.r_visc;
+            s.r[1] = s.r_visc;
+            if i == LOWER_GLOTTIS || i == UPPER_GLOTTIS {
+                s.beta = 0.0;
+            } else {
+                s.beta = s.alpha
+                    * (s.wall_current * s.wall_k1
+                        + s.wall_current_rate * s.wall_kr1
+                        + s.wall_current_rate2 * s.wall_kr2);
             }
-            s.l = AMBIENT_DENSITY * 0.5 * s.length / s.area;
-            s.c = s.volume / (AMBIENT_DENSITY * SOUND_VELOCITY * SOUND_VELOCITY);
-            s.r[0] = (2.0 * AIR_VISCOSITY * s.length * (a * a + b * b)) / (PI * a * a * a * b * b * b);
-            s.r[1] = s.r[0];
-            s.alpha = 0.0;
-            s.beta = 0.0;
-            let _ = circ;
-        }
-        // Soft walls (not for the glottal sections).
-        for i in 0..NS {
-            if i == LOWER_GLOTTIS || i == UPPER_GLOTTIS { continue; }
-            let s = &mut self.sec[i];
-            let surface = (2.0 * (s.area * PI).sqrt() * s.length).max(MIN_AREA_CM2);
-            let rw = s.bw / surface;
-            let lw = s.mw / surface;
-            let cw = surface / s.kw;
-            let k1 = lw / (dt * dt * THETA * THETA) + rw / (dt * THETA);
-            s.alpha = 1.0 / (k1 + 1.0 / cw);
-            s.beta = s.alpha
-                * (s.wall_current * k1
-                    + s.wall_current_rate * (lw * (THETA1 / THETA + 1.0) / (dt * THETA) + rw * (THETA1 / THETA))
-                    + s.wall_current_rate2 * lw * (THETA1 / THETA));
         }
         // Turbulence losses: Bernoulli resistance when the flow goes from a wide into a narrow
         // section; the kinetic pressure is lost completely on expansion.
@@ -419,9 +457,7 @@ impl Tds {
         for (i, s) in self.sec.iter_mut().enumerate() {
             let mut src = 0.0;
             if Some(i) == self.flow_source_section { src += self.flow_source_amp; }
-            let d = dt * THETA / (s.c + s.alpha);
-            s.e = d;
-            s.d = s.pressure + dt * THETA1 * s.pressure_rate - d * (s.beta - src);
+            s.d = s.pressure + dt * THETA1 * s.pressure_rate - s.e * (s.beta - src);
         }
     }
 
@@ -710,7 +746,7 @@ impl Tds {
 
     fn update(&mut self) {
         let dtt = self.dt * THETA;
-        let nf = (-2.0 * PI * NOISE_CUTOFF_FREQ * self.dt).exp();
+        let nf = self.noise_filter;
         for i in 0..N {
             let old = self.cur[i].mag;
             self.cur[i].mag = self.flow[i];
