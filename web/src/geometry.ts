@@ -19,14 +19,17 @@ export interface Geometry {
 }
 
 import { reference_geometry } from "./wasm-pkg/vt2umora_wasm.js";
+import { currentSpeakerXml } from "./speaker-store";
 
 let reference: Geometry | null = null;
+
+export function resetReferenceGeometry(): void { reference = null; }
 
 /** The geometry of the speaker file itself (measured from its neutral vocal tract). A
  * geometry equal to this leaves the voice unchanged. Needs the Wasm module to be ready. */
 export function referenceGeometry(): Geometry {
   if (!reference) {
-    const [len, ratio, nasal] = reference_geometry("");
+    const [len, ratio, nasal] = reference_geometry(currentSpeakerXml());
     reference = { name: "この話者のまま", tractLengthCm: len, oralRatio: ratio, nasalVolumeScale: nasal };
   }
   return { ...reference };

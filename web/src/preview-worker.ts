@@ -7,10 +7,16 @@ const ctx = self as unknown as Worker;
 const post = (m: PreviewReply, transfer: Transferable[] = []) => ctx.postMessage(m, transfer);
 
 let engine: Engine | null = null;
+let loadedSpeaker = "";
 const ready = init().then(() => { engine = new Engine(""); post({ type: "ready" }); });
 
 function run(req: PreviewRequest) {
-  engine!.apply_consonant_state(req.consonants);
+  if (!engine || req.speaker !== loadedSpeaker) {
+    engine?.free();
+    engine = new Engine(req.speaker);
+    loadedSpeaker = req.speaker;
+  }
+  engine.apply_consonant_state(req.consonants);
   const cfg = new BatchConfig("single");
   try {
     cfg.set_f0_hz(req.f0Hz);

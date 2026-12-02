@@ -2,6 +2,7 @@
 // The consonant editor's model, shared by the views. It lives on the main thread; its state (the
 // edits as text) is handed to the workers that render, and kept in localStorage.
 import { ConsonantModel } from "./wasm-pkg/vt2umora_wasm.js";
+import { currentSpeakerXml, onSpeakerChange } from "./speaker-store";
 
 const KEY = "vt2umora.consonants.v1";
 let model: ConsonantModel | null = null;
@@ -9,7 +10,7 @@ const listeners = new Set<() => void>();
 
 export function consonantModel(): ConsonantModel {
   if (!model) {
-    model = new ConsonantModel("");
+    model = new ConsonantModel(currentSpeakerXml());
     try {
       const saved = localStorage.getItem(KEY);
       if (saved) model.apply_state_text(saved);
@@ -34,3 +35,9 @@ export function consonantsChanged(): void {
 }
 
 export function onConsonantsChange(f: () => void): void { listeners.add(f); }
+
+onSpeakerChange(() => {
+  if (model) { model.free(); model = null; }
+  consonantModel();
+  listeners.forEach((f) => f());
+});
