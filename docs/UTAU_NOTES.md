@@ -23,7 +23,7 @@ UTAU 音源制作界隈の記事を調べて設計した。**要約と実装へ�
 
 ## 3. oto の規則(このツールの実装)
 
-UTAU の oto.ini の値: 左ブランク(offset)、子音部(consonant、固定される範囲)、右ブランク(cutoff、**負の値で末尾基準**)、先行発声(preutterance、ノートの拍に合わせる点)、オーバーラップ(overlap、前のノートとのクロスフェード長)。
+UTAU の oto.ini の値: 左ブランク(offset)、子音部(consonant、固定される範囲)、右ブランク(cutoff、**負の値は offset からの長さ、正の値は WAV 末尾からの距離**)、先行発声(preutterance、ノートの拍に合わせる点)、オーバーラップ(overlap、前のノートとのクロスフェード長)。
 
 ### 3.1 事象(`oto::detect_events`、物理シミュレーションのトレースから)
 

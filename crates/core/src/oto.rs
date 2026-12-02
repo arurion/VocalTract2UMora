@@ -8,7 +8,8 @@ pub struct OtoEntry {
     pub offset: f64,
     /// Fixed (consonant) region.
     pub consonant: f64,
-    /// Right blank; negative values are measured from the end of the file.
+    /// Right blank; negative values are measured rightward from `offset` (`-(keep_end - offset)`),
+    /// positive values leftward from the end of the WAV.
     pub cutoff: f64,
     /// Preutterance.
     pub preutterance: f64,
@@ -64,7 +65,7 @@ pub struct OtoEvents {
     pub vowel_rms: f64,
 }
 
-/// UTAU oto.ini times in milliseconds (`cutoff` is negative: measured from the end of the file).
+/// UTAU oto.ini times in milliseconds (`cutoff` is negative: `-width_from_offset`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OtoTimes {
     pub offset: f64,
@@ -205,9 +206,10 @@ pub fn compute_oto_vc(e: &OtoEvents, total_s: f64, floor_s: f64) -> OtoTimes {
     let preutterance = (e.vowel_end_s * 1000.0 - offset).max(1.0);
     let overlap = (preutterance / 3.0).clamp(1.0, 40.0).min(preutterance - 0.5).max(0.0);
     let vc_end_s = e.release_s.unwrap_or(e.vowel_onset_s - 0.01).max(e.vowel_end_s + 0.02);
-    let keep_end = (vc_end_s * 1000.0).min(total_ms - 10.0);
-    let cutoff = -(total_ms - keep_end).max(0.0);
-    let consonant = (preutterance + 40.0).min(keep_end - offset - 5.0).max(preutterance);
+    let keep_end = (vc_end_s * 1000.0).min(total_ms - 10.0).max(offset + preutterance + 15.0).min(total_ms);
+    // In UTAU oto.ini, a negative cutoff (right blank) is measured rightward from `offset`.
+    let cutoff = -(keep_end - offset).max(0.0);
+    let consonant = (preutterance + 40.0).min((keep_end - offset - 5.0).max(preutterance)).max(preutterance);
     OtoTimes { offset, consonant, cutoff, preutterance, overlap }
 }
 
@@ -217,10 +219,11 @@ fn compute_oto_from(e: &OtoEvents, total_s: f64, steady_ms: f64, offset: f64) ->
     let overlap = (preutterance / 3.0).clamp(5.0, 40.0).min(preutterance - 1.0).max(0.0);
     // The fixed (not stretched) region reaches a little into the vowel.
     let mut consonant = preutterance + 30.0;
-    // The right blank keeps a steady vowel of STEADY_VOWEL_MS after the note start.
-    let keep_end = (offset + preutterance + steady_ms).min(total_ms - 60.0).max(offset + consonant + 50.0);
-    let cutoff = -(total_ms - keep_end).max(0.0);
-    consonant = consonant.min(keep_end - offset - 20.0);
+    // The right blank keeps a steady vowel of `steady_ms` after the note start.
+    let keep_end = (offset + preutterance + steady_ms).min(total_ms - 60.0).max(offset + consonant + 50.0).min(total_ms);
+    // In UTAU oto.ini, a negative cutoff (right blank) is measured rightward from `offset`.
+    let cutoff = -(keep_end - offset).max(0.0);
+    consonant = consonant.min((keep_end - offset - 20.0).max(preutterance));
     OtoTimes { offset, consonant, cutoff, preutterance, overlap }
 }
 
@@ -262,7 +265,7 @@ mod oto_event_tests {
         // The oto fields are ordered like UTAU expects them.
         assert!(oto.offset >= 0.0 && oto.offset < ev.sound_s * 1000.0 + 1e-9);
         assert!(oto.overlap < oto.preutterance && oto.preutterance < oto.consonant, "{oto:?}");
-        assert!(oto.cutoff < 0.0 && oto.offset + oto.consonant < total * 1000.0 + oto.cutoff + 1e-9, "{oto:?}");
+        assert!(oto.cutoff < 0.0 && oto.consonant < -oto.cutoff && oto.offset - oto.cutoff <= total * 1000.0 + 1e-9, "{oto:?} of {} ms", total * 1000.0);
         // The preutterance lands on the voicing onset (the note start).
         assert!((oto.offset + oto.preutterance - ev.vowel_onset_s * 1000.0).abs() < 1.0);
     }
