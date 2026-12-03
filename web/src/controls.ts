@@ -5,6 +5,7 @@ export interface Spec {
   name: string;
   sub: string;
   min: number; max: number; step: number; digits: number; unit?: string;
+  format?: (v: number) => string;
 }
 
 export interface Slider {
@@ -12,7 +13,17 @@ export interface Slider {
   set(v: number): void;
 }
 
-export const fmt = (spec: Spec, v: number) => `${v.toFixed(spec.digits)}${spec.unit ? " " + spec.unit : ""}`;
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+/** Formats a fundamental frequency in Hz with its nearest equal-tempered UTAU note name. */
+export function fmtPitch(hz: number): string {
+  const midi = Math.round(69 + 12 * Math.log2(Math.max(1, hz) / 440));
+  const name = NOTE_NAMES[((midi % 12) + 12) % 12];
+  const oct = Math.floor(midi / 12) - 1;
+  return `${hz.toFixed(0)} Hz (${name}${oct})`;
+}
+
+export const fmt = (spec: Spec, v: number) => spec.format ? spec.format(v) : `${v.toFixed(spec.digits)}${spec.unit ? " " + spec.unit : ""}`;
 
 export function buildSlider(spec: Spec, initial: number, onInput: (v: number) => void): Slider {
   const row = document.createElement("label");
