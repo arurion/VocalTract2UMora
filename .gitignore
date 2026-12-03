@@ -3,3 +3,7 @@ node_modules/
 web/dist/
 web/src/wasm-pkg/
 .DS_Store
+
+# Python bytecode from tools/browser
+__pycache__/
+*.pyc

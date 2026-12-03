@@ -9,8 +9,10 @@ on:
 permissions:
   contents: read
 
+# One queue per ref. A single shared group made a waiting run on one branch get replaced (shown as
+# `cancelled`) as soon as another branch pushed. main still queues its own deployments.
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
