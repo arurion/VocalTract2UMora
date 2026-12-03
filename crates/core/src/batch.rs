@@ -105,6 +105,7 @@ pub fn parse_list(text: &str) -> Vec<ListLine> {
 pub struct LineResult {
     pub wav_name: String,
     pub wav: Vec<u8>,
+    pub frq: Vec<u8>,
     pub entries: Vec<OtoEntry>,
 }
 
@@ -261,7 +262,8 @@ pub fn render_line(sp: &Speaker, editor: &ConsonantEditor, index: usize, morae: 
     let peak = r.audio.iter().fold(0.0f64, |a, v| a.max(v.abs())).max(1e-9);
     let gain = (opts.target_vowel_rms / mean_rms).min(0.95 / peak);
     let samples: Vec<f64> = r.audio.iter().map(|v| (v * gain).clamp(-1.0, 1.0)).collect();
-    Ok(LineResult { wav_name: name, wav: wav_bytes(&samples, opts.sample_rate as u32), entries })
+    let frq = crate::frq::build_frq_from_traces(&samples, opts.sample_rate, &r.traces);
+    Ok(LineResult { wav_name: name, wav: wav_bytes(&samples, opts.sample_rate as u32), frq, entries })
 }
 
 /// Keeps the first entry of every alias (UTAU uses the first match anyway).
@@ -312,14 +314,19 @@ fn assemble_inner(results: Vec<LineResult>, errors: Vec<String>, character_name:
     for r in &results {
         if used.contains(&r.wav_name) {
             files += 1;
-            data_bytes += crate::zip::local_header_len(&r.wav_name) + r.wav.len();
-            central_bytes += crate::zip::central_entry_len(&r.wav_name);
+            let frq_name = crate::frq::frq_file_name(&r.wav_name);
+            data_bytes += crate::zip::local_header_len(&r.wav_name) + r.wav.len()
+                + crate::zip::local_header_len(&frq_name) + r.frq.len();
+            central_bytes += crate::zip::central_entry_len(&r.wav_name)
+                + crate::zip::central_entry_len(&frq_name);
         }
     }
     let mut z = ZipWriter::with_capacity(data_bytes + central_bytes + crate::zip::EOCD_LEN, central_bytes);
     for r in results {
         if used.contains(&r.wav_name) {
+            let frq_name = crate::frq::frq_file_name(&r.wav_name);
             z.add(&r.wav_name, &r.wav);
+            z.add(&frq_name, &r.frq);
         }
         // Each `LineResult` is dropped here so its WAV buffer is released immediately.
     }
@@ -351,6 +358,8 @@ pub struct WavMeta {
     pub wav_name: String,
     pub size: u32,
     pub crc32: u32,
+    pub frq_size: u32,
+    pub frq_crc32: u32,
     pub entries: Vec<OtoEntry>,
 }
 
@@ -359,6 +368,7 @@ pub struct WavMeta {
 pub struct StreamPlan {
     pub kept_indices: Vec<usize>,
     pub local_headers: Vec<Vec<u8>>,
+    pub frq_headers: Vec<Vec<u8>>,
     pub trailer: Vec<u8>,
     pub oto_text: String,
     pub errors: Vec<String>,
@@ -379,16 +389,22 @@ pub fn assemble_voicebank_stream(metas: Vec<WavMeta>, errors: Vec<String>, chara
 
     let mut kept_indices = Vec::new();
     let mut local_headers = Vec::new();
+    let mut frq_headers = Vec::new();
     let mut dir: Vec<(String, u32, u32, u32)> = Vec::new();
     let mut offset: u64 = 0;
 
     for m in metas {
         if used.contains(&m.wav_name) {
             let hdr = crate::zip::local_file_header(&m.wav_name, m.size, m.crc32);
+            let frq_name = crate::frq::frq_file_name(&m.wav_name);
             dir.push((m.wav_name, m.size, m.crc32, offset as u32));
             offset += hdr.len() as u64 + m.size as u64;
+            let frq_hdr = crate::zip::local_file_header(&frq_name, m.frq_size, m.frq_crc32);
+            dir.push((frq_name, m.frq_size, m.frq_crc32, offset as u32));
+            offset += frq_hdr.len() as u64 + m.frq_size as u64;
             kept_indices.push(m.index);
             local_headers.push(hdr);
+            frq_headers.push(frq_hdr);
         }
     }
 
@@ -415,7 +431,7 @@ pub fn assemble_voicebank_stream(metas: Vec<WavMeta>, errors: Vec<String>, chara
     let total_bytes = offset + cd.len() as u64;
     let files = kept_indices.len();
 
-    Ok(StreamPlan { kept_indices, local_headers, trailer, oto_text, errors, entries: entry_count, files, total_bytes })
+    Ok(StreamPlan { kept_indices, local_headers, frq_headers, trailer, oto_text, errors, entries: entry_count, files, total_bytes })
 }
 
 /// Renders every line of a recording list one after the other and bundles the voicebank.
@@ -752,6 +768,7 @@ mod tests {
         let r1 = render_line(&sp, &ed, 1, &split_morae("かあ").unwrap(), &opts).unwrap(); // repeats あ, か -> dropped
         let r2 = render_line(&sp, &ed, 2, &split_morae("さた").unwrap(), &opts).unwrap();
         let raw_wavs = [r0.wav.clone(), r1.wav.clone(), r2.wav.clone()];
+        let raw_frqs = [r0.frq.clone(), r1.frq.clone(), r2.frq.clone()];
         let metas: Vec<WavMeta> = [(&r0, 0), (&r1, 1), (&r2, 2)]
             .into_iter()
             .map(|(r, idx)| WavMeta {
@@ -759,6 +776,8 @@ mod tests {
                 wav_name: r.wav_name.clone(),
                 size: r.wav.len() as u32,
                 crc32: crate::zip::crc32(&r.wav),
+                frq_size: r.frq.len() as u32,
+                frq_crc32: crate::zip::crc32(&r.frq),
                 entries: r.entries.clone(),
             })
             .collect();
@@ -770,15 +789,39 @@ mod tests {
         assert_eq!(plan.files, assembled.report.files);
         assert_eq!(plan.entries, assembled.report.entries);
         assert_eq!(plan.oto_text, assembled.oto_text);
+        assert!(assembled.report.zip.windows(15).any(|w| w == b"001_aka_wav.frq"));
+        assert!(assembled.report.zip.windows(8).any(|w| w == b"FREQ0003"));
 
         let mut stitched = Vec::new();
-        for (hdr, &idx) in plan.local_headers.iter().zip(&plan.kept_indices) {
+        for ((hdr, fhdr), &idx) in plan.local_headers.iter().zip(&plan.frq_headers).zip(&plan.kept_indices) {
             stitched.extend_from_slice(hdr);
             stitched.extend_from_slice(&raw_wavs[idx]);
+            stitched.extend_from_slice(fhdr);
+            stitched.extend_from_slice(&raw_frqs[idx]);
         }
         stitched.extend_from_slice(&plan.trailer);
         assert_eq!(stitched.len() as u64, plan.total_bytes);
         assert_eq!(stitched, assembled.report.zip);
+    }
+
+    #[test]
+    fn line_render_generates_utau_frq_matching_wav_length_and_f0() {
+        let sp = Speaker::from_xml(JD3).unwrap();
+        let ed = ConsonantEditor::from_speaker(&sp).unwrap();
+        let opts = BatchOptions { mora: crate::mora::MoraOptions { f0_hz: 196.0, ..crate::mora::MoraOptions::default() }, ..BatchOptions::default() };
+        let r = render_line(&sp, &ed, 0, &split_morae("_あか").unwrap(), &opts).unwrap();
+        let sample_count = (r.wav.len() - 44) / 2;
+        let expected_frames = sample_count / crate::frq::FRQ_PER_SAMPLES;
+        assert_eq!(r.frq.len(), 40 + expected_frames * 16);
+        assert_eq!(&r.frq[0..8], b"FREQ0003");
+        let avg = f64::from_le_bytes(r.frq[12..20].try_into().unwrap());
+        assert!((avg - 196.0).abs() < 5.0, "avg f0={avg}");
+        // Expect some unvoiced (0.0) frames in the silent/consonant parts and voiced frames near 196 Hz.
+        let freqs: Vec<f64> = (0..expected_frames)
+            .map(|i| f64::from_le_bytes(r.frq[40 + i * 16..48 + i * 16].try_into().unwrap()))
+            .collect();
+        assert!(freqs.iter().any(|&f| f == 0.0), "expected unvoiced frames in _あか");
+        assert!(freqs.iter().any(|&f| (f - 196.0).abs() < 5.0), "expected voiced frames near 196 Hz");
     }
 
     #[test]

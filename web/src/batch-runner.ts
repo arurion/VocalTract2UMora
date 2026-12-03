@@ -11,7 +11,7 @@ export interface Job {
 }
 
 export type Outcome =
-  | { ok: true; job: Job; name: string; wav: Blob; size: number; crc32: number; aliases: string[]; times: number[][] }
+  | { ok: true; job: Job; name: string; wav: Blob; size: number; crc32: number; frq: Blob; frqSize: number; frqCrc32: number; aliases: string[]; times: number[][] }
   | { ok: false; job: Job; message: string };
 
 export interface RunOptions {
@@ -71,7 +71,7 @@ export function runBatch(o: RunOptions): Promise<Outcome[]> {
         if (m.id < 0) { end(new Error(`音声エンジンを起動できませんでした: ${m.type === "fail" ? m.message : ""}`)); return; }
         const job = o.jobs[m.id];
         outcomes[m.id] = m.type === "done"
-          ? { ok: true, job, name: m.name, wav: new Blob([m.wav as BlobPart]), size: m.wav.byteLength, crc32: m.crc32, aliases: m.aliases, times: m.times }
+          ? { ok: true, job, name: m.name, wav: new Blob([m.wav as BlobPart]), size: m.wav.byteLength, crc32: m.crc32, frq: new Blob([m.frq as BlobPart]), frqSize: m.frq.byteLength, frqCrc32: m.frqCrc32, aliases: m.aliases, times: m.times }
           : { ok: false, job, message: m.message };
         done++;
         if (done === total) { active.clear(); report(); end(); } else feed(w);
