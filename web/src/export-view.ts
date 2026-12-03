@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { builtin_list, new_assembler, plan_list, suggest_list_style } from "./wasm-pkg/vt2umora_wasm.js";
-import { buildSlider, esc, group, segmented, type Slider, type View } from "./controls";
+import { buildSlider, esc, fmtPitch, group, segmented, type Slider, type View } from "./controls";
 import { runBatch, type Job, type Outcome } from "./batch-runner";
 import { consonantState } from "./consonant-store";
 import { currentSpeakerXml } from "./speaker-store";
@@ -51,7 +51,7 @@ export function createExportView(): View {
   fmtGroup.sec.append(styleSeg.wrap, styleHint);
 
   const voice = group("声");
-  const sF0: Slider = buildSlider({ name: "基本周波数", sub: "録音の音の高さ(UTAU の基準音)", min: 70, max: 300, step: 1, digits: 0, unit: "Hz" }, st.f0, (v) => { st.f0 = v; });
+  const sF0: Slider = buildSlider({ name: "基本周波数", sub: "録音の音の高さ(UTAU の基準音)", min: 65, max: 550, step: 1, digits: 0, format: fmtPitch }, st.f0, (v) => { st.f0 = v; });
   const sHold: Slider = buildSlider({ name: "母音の長さ", sub: "各音を保つ時間", min: 0.25, max: 0.8, step: 0.05, digits: 2, unit: "秒" }, st.hold, (v) => { st.hold = v; });
   voice.sec.append(sF0.row, sHold.row);
 

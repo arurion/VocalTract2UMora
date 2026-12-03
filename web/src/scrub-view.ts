@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { buildSlider, group, type Slider, type View } from "./controls";
+import { buildSlider, fmtPitch, group, type Slider, type View } from "./controls";
 import type { PreviewData, PreviewReply, PreviewRequest } from "./preview-types";
 import { consonantState } from "./consonant-store";
 import { currentSpeakerXml } from "./speaker-store";
@@ -55,7 +55,7 @@ export function createScrubView(): View {
     b.addEventListener("click", () => { st.text = `_あ${p.kana}あ`; text.value = st.text; void run(); });
     presets.appendChild(b);
   }
-  const f0: Slider = buildSlider({ name: "基本周波数", sub: "声の高さ", min: 70, max: 300, step: 1, digits: 0, unit: "Hz" }, st.f0, (v) => { st.f0 = v; });
+  const f0: Slider = buildSlider({ name: "基本周波数", sub: "声の高さ", min: 65, max: 550, step: 1, digits: 0, format: fmtPitch }, st.f0, (v) => { st.f0 = v; });
   const go = document.createElement("button");
   go.type = "button"; go.className = "btn primary"; go.textContent = "生成して見る";
   go.addEventListener("click", () => void run());
