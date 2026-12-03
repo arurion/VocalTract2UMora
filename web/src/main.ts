@@ -35,10 +35,28 @@ function schedule() {
   requestAnimationFrame(() => { pending = false; views.get(current)?.render(); });
 }
 
-function setDrawer(open: boolean) {
-  $("sidebar").classList.toggle("is-open", open);
+const mobileMq = window.matchMedia("(max-width: 768px)");
+
+function syncDrawerState(open: boolean) {
+  const sidebar = $("sidebar");
+  sidebar.classList.toggle("is-open", open);
+  sidebar.classList.remove("is-dragging");
+  sidebar.style.transform = "";
+  sidebar.inert = mobileMq.matches && !open;
   $("scrim").hidden = !open;
   $("menu").setAttribute("aria-expanded", String(open));
+}
+
+function setDrawer(open: boolean, restoreFocus = true) {
+  const sidebar = $("sidebar");
+  const wasOpen = sidebar.classList.contains("is-open");
+  syncDrawerState(open);
+  if (open && mobileMq.matches) {
+    const target = sidebar.querySelector<HTMLElement>('.nav-item[aria-current="page"]') ?? $("drawer-close");
+    requestAnimationFrame(() => target.focus());
+  } else if (!open && wasOpen && restoreFocus && mobileMq.matches && (sidebar.contains(document.activeElement) || document.activeElement === document.body)) {
+    $("menu").focus();
+  }
 }
 
 function show(id: string) {
@@ -65,7 +83,7 @@ function buildNav() {
     b.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${ICONS[n.id]}</svg><span>${n.label}</span>${n.ready ? "" : "<small>準備中</small>"}`;
     if (n.ready) {
       b.dataset.view = n.id;
-      b.addEventListener("click", () => { show(n.id); setDrawer(false); });
+      b.addEventListener("click", () => { show(n.id); setDrawer(false, false); });
     } else {
       b.setAttribute("aria-disabled", "true");
     }
@@ -78,10 +96,48 @@ async function main() {
   for (const v of [createVoiceView(schedule), createGeometryView(schedule), createConsonantView(), createScrubView(), createExportView()]) views.set(v.id, v);
   buildNav();
 
-  $("menu").addEventListener("click", () => setDrawer(!$("sidebar").classList.contains("is-open")));
+  const sidebar = $("sidebar");
+  $("menu").addEventListener("click", () => setDrawer(!sidebar.classList.contains("is-open")));
+  $("drawer-close").addEventListener("click", () => setDrawer(false));
   $("scrim").addEventListener("click", () => setDrawer(false));
   window.addEventListener("keydown", (e) => { if (e.key === "Escape") setDrawer(false); });
-  window.matchMedia("(min-width: 769px)").addEventListener("change", (e) => { if (e.matches) setDrawer(false); });
+  mobileMq.addEventListener("change", () => syncDrawerState(false));
+  syncDrawerState(false);
+
+  // Horizontal swipe-right to close the mobile drawer without blocking vertical scrolling.
+  let dragStartX = 0, dragStartY = 0, dragging = false, tracking = false, dragDx = 0;
+  sidebar.addEventListener("touchstart", (e) => {
+    if (!mobileMq.matches || !sidebar.classList.contains("is-open") || e.touches.length !== 1) return;
+    dragStartX = e.touches[0].clientX;
+    dragStartY = e.touches[0].clientY;
+    dragDx = 0;
+    dragging = false;
+    tracking = true;
+  }, { passive: true });
+  sidebar.addEventListener("touchmove", (e) => {
+    if (!tracking || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - dragStartX;
+    const dy = e.touches[0].clientY - dragStartY;
+    if (!dragging) {
+      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) { tracking = false; return; }
+      if (dx > 10) dragging = true;
+    }
+    if (dragging) {
+      dragDx = Math.max(0, dx);
+      sidebar.classList.add("is-dragging");
+      sidebar.style.transform = `translateX(${dragDx}px)`;
+      if (e.cancelable) e.preventDefault();
+    }
+  }, { passive: false });
+  const finishSwipe = () => {
+    if (!tracking) return;
+    const close = dragging && dragDx >= 56;
+    tracking = false; dragging = false; dragDx = 0;
+    if (close) setDrawer(false);
+    else { sidebar.classList.remove("is-dragging"); sidebar.style.transform = ""; }
+  };
+  sidebar.addEventListener("touchend", finishSwipe);
+  sidebar.addEventListener("touchcancel", finishSwipe);
   $("reset").addEventListener("click", () => { views.get(current)?.reset(); schedule(); });
   window.addEventListener("hashchange", () => { const id = location.hash.slice(1); if (views.has(id) && id !== current) show(id); });
   new ResizeObserver(schedule).observe($("content"));
