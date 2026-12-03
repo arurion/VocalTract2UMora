@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { lf_shape_from_rd, lf_preview } from "./wasm-pkg/vt2umora_wasm.js";
-import { buildSlider, group, type Slider, type Spec, type View } from "./controls";
+import { buildSlider, fmtPitch, group, type Slider, type Spec, type View } from "./controls";
 import { drawSpectrum, drawWave } from "./plots";
 
 const SAMPLE_RATE = 48000;
@@ -25,7 +25,7 @@ const GROUPS: Group[] = [
     { key: "asp", name: "Aspiration", sub: "息漏れノイズ", min: 0, max: 1, step: 0.01, digits: 2 },
   ] },
   { title: "ピッチ", rows: [
-    { key: "f0", name: "F0", sub: "プレビューの基本周波数", min: 60, max: 600, step: 1, digits: 0, unit: "Hz" },
+    { key: "f0", name: "F0", sub: "プレビューの基本周波数", min: 60, max: 600, step: 1, digits: 0, format: fmtPitch },
   ] },
 ];
 
