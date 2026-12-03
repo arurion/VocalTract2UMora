@@ -207,12 +207,17 @@ pub fn render_line(sp: &Speaker, editor: &ConsonantEditor, index: usize, morae: 
                 OtoStyle::Single => entries.push(compute_oto_steady(&ev, total, steady_ms).to_entry(&name, nasal)),
                 OtoStyle::Vcv if head => entries.push(compute_oto_steady(&ev, total, steady_ms).to_entry(&name, &format!("- {nasal}"))),
                 OtoStyle::Vcv => entries.push(compute_oto_vcv(&ev, total, steady_ms, floor).to_entry(&name, &format!("{} {nasal}", ctx.kana()))),
-                OtoStyle::Cvvc if !head => {
-                    // "a n" / "a m" / "a ng" / "a N": the whole nasal is the VC unit.
-                    let vc = OtoEvents { release_s: Some(slot.end - 0.01), ..ev };
-                    entries.push(compute_oto_vc(&vc, total, floor).to_entry(&name, &format!("{} {}", ctx.romaji(), spec.symbol)));
+                OtoStyle::Cvvc => {
+                    if head {
+                        entries.push(compute_oto_steady(&ev, total, steady_ms).to_entry(&name, &format!("- {nasal}")));
+                    }
+                    entries.push(compute_oto_steady(&ev, total, steady_ms).to_entry(&name, nasal));
+                    if !head {
+                        // "a n" / "a m" / "a ng" / "a N": the whole nasal is the VC unit.
+                        let vc = OtoEvents { release_s: Some(slot.end - 0.01), ..ev };
+                        entries.push(compute_oto_vc(&vc, total, floor).to_entry(&name, &format!("{} {}", ctx.romaji(), spec.symbol)));
+                    }
                 }
-                OtoStyle::Cvvc => {}
             }
             continue;
         }
@@ -227,9 +232,17 @@ pub fn render_line(sp: &Speaker, editor: &ConsonantEditor, index: usize, morae: 
             OtoStyle::Vcv if head => entries.push(compute_oto(&ev, total).to_entry(&name, &format!("- {kana}"))),
             OtoStyle::Vcv => entries.push(compute_oto_vcv(&ev, total, STEADY_VOWEL_MS, floor).to_entry(&name, &format!("{} {kana}", ctx.kana()))),
             OtoStyle::Cvvc => {
+                if head {
+                    entries.push(compute_oto(&ev, total).to_entry(&name, &format!("- {kana}")));
+                }
                 entries.push(compute_oto(&ev, total).to_entry(&name, kana));
                 if !head && spec.manner != Manner::None {
-                    let sym = if m.palatalised && !matches!(spec.symbol, "sh" | "ch" | "j") { format!("{}y", spec.symbol) } else { spec.symbol.to_string() };
+                    let pal_i = m.vowel == "i" && matches!(spec.symbol, "k" | "g" | "t" | "d" | "n" | "b" | "p" | "m" | "r");
+                    let sym = if (m.palatalised || pal_i) && !matches!(spec.symbol, "sh" | "ch" | "j" | "hy" | "y") {
+                        format!("{}y", spec.symbol)
+                    } else {
+                        spec.symbol.to_string()
+                    };
                     entries.push(compute_oto_vc(&ev, total, floor).to_entry(&name, &format!("{} {sym}", ctx.romaji())));
                 }
             }
@@ -503,13 +516,28 @@ mod tests {
     fn cvvc_has_cv_and_vc_units() {
         let (entries, total) = aliases(OtoStyle::Cvvc, "_あかさんな");
         let names: Vec<&str> = entries.iter().map(|e| e.alias.as_str()).collect();
-        assert_eq!(names, ["あ", "か", "a k", "さ", "a s", "a n", "な", "n n"]);
+        assert_eq!(names, ["- あ", "あ", "か", "a k", "さ", "a s", "ん", "a n", "な", "n n"]);
         for e in &entries { sane(e, total); }
         // The VC unit ends before the following vowel: much shorter than the CV unit.
         let vc = entries.iter().find(|e| e.alias == "a k").unwrap();
         let cv = entries.iter().find(|e| e.alias == "か").unwrap();
         assert!(vc.preutterance < 130.0 && vc.overlap <= vc.preutterance / 3.0 + 0.5, "{vc:?}");
         assert!(vc.offset - vc.cutoff < cv.offset + cv.preutterance + 5.0, "VC reaches into the vowel: {vc:?} {cv:?}");
+    }
+
+    #[test]
+    fn cvvc_palatalises_i_row_and_keeps_hy_without_doubling() {
+        let (entries, total) = aliases(OtoStyle::Cvvc, "_あきてぃすぃひひゃ");
+        let names: Vec<&str> = entries.iter().map(|e| e.alias.as_str()).collect();
+        assert_eq!(names, [
+            "- あ", "あ",
+            "き", "a ky",
+            "てぃ", "i ty",
+            "すぃ", "i s",
+            "ひ", "i hy",
+            "ひゃ", "i hy",
+        ]);
+        for e in &entries { sane(e, total); }
     }
 
     #[test]
