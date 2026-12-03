@@ -6,12 +6,14 @@
 /// it is palatalised (きゃ ...).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mora {
-    /// The mora as written, in hiragana (used as the oto alias).
+    /// The mora as written, in hiragana (or the ASCII coda symbol, e.g. "k", "R").
     pub kana: String,
     pub consonant: &'static str,
     /// "a", "i", "u", "e", "o".
     pub vowel: &'static str,
     pub palatalised: bool,
+    /// Trailing ASCII consonant or ending breath (coda) with no vowel after it.
+    pub coda: bool,
 }
 
 /// Base kana -> (consonant symbol, vowel).
@@ -62,6 +64,33 @@ impl std::fmt::Display for KanaError {
 /// Splits kana text into morae. Combinations with small ゃゅょ become one palatalised mora
 /// (きゃ = k + a, しゃ = sh + a), and the long-vowel mark ー repeats the previous vowel.
 /// Spaces and line breaks are ignored.
+/// Trailing ASCII consonant (Kurosu `…かんk`, CVVC VC `あk`) or ending breath (`あ R`),
+/// allowed only at the end of a breath (end of line or immediately before a rest `_`).
+fn parse_coda_ascii(slice: &[char]) -> Option<(usize, &'static str, &'static str, bool)> {
+    const TWO: &[(&str, &str, bool)] = &[
+        ("sh", "sh", false), ("ch", "ch", false), ("ts", "ts", false), ("ng", "ng", false), ("hy", "hy", false),
+        ("ky", "k", true), ("gy", "g", true), ("ny", "n", true), ("my", "m", true), ("ry", "r", true), ("by", "b", true), ("py", "p", true),
+    ];
+    const ONE: &[(&str, &str)] = &[
+        ("k", "k"), ("g", "g"), ("t", "t"), ("d", "d"), ("p", "p"), ("b", "b"),
+        ("s", "s"), ("z", "z"), ("j", "j"), ("f", "f"), ("r", "r"), ("h", "h"),
+        ("n", "n"), ("m", "m"), ("y", "y"), ("w", "w"), ("v", "v"), ("N", "N"), ("R", "R"),
+    ];
+    if slice.len() >= 2 && (slice.len() == 2 || slice[2] == '_') {
+        let s: String = slice[..2].iter().collect();
+        if let Some(&(kana_sym, cons, pal)) = TWO.iter().find(|x| x.0 == s) {
+            return Some((2, kana_sym, cons, pal));
+        }
+    }
+    if slice.len() == 1 || slice.get(1) == Some(&'_') {
+        let s = slice[0].to_string();
+        if let Some(&(kana_sym, cons)) = ONE.iter().find(|x| x.0 == s) {
+            return Some((1, kana_sym, cons, false));
+        }
+    }
+    None
+}
+
 pub fn split_morae(text: &str) -> Result<Vec<Mora>, KanaError> {
     let chars: Vec<char> = to_hiragana(text).chars().filter(|c| !c.is_whitespace()).collect();
     let mut out: Vec<Mora> = vec![];
@@ -70,7 +99,7 @@ pub fn split_morae(text: &str) -> Result<Vec<Mora>, KanaError> {
         let c = chars[i];
         if c == 'ー' {
             let prev = out.last().ok_or(KanaError::Dangling(c))?;
-            out.push(Mora { kana: "ー".to_string(), consonant: "", vowel: prev.vowel, palatalised: false });
+            out.push(Mora { kana: "ー".to_string(), consonant: "", vowel: prev.vowel, palatalised: false, coda: false });
             i += 1;
             continue;
         }
@@ -80,7 +109,7 @@ pub fn split_morae(text: &str) -> Result<Vec<Mora>, KanaError> {
             let next_is_more = chars[i + 1..].iter().any(|n| *n != '_');
             match out.last() {
                 Some(prev) if prev.kana != "_" && next_is_more => {
-                    out.push(Mora { kana: "_".to_string(), consonant: "_", vowel: prev.vowel, palatalised: false });
+                    out.push(Mora { kana: "_".to_string(), consonant: "_", vowel: prev.vowel, palatalised: false, coda: false });
                 }
                 _ => {}
             }
@@ -92,8 +121,16 @@ pub fn split_morae(text: &str) -> Result<Vec<Mora>, KanaError> {
             // articulated (n, m, ng or nasalised vowel) depends on the next mora (see
             // `mora::moraic_nasal_symbol`).
             let prev = out.last().ok_or(KanaError::Dangling(c))?;
-            out.push(Mora { kana: "ん".to_string(), consonant: "N", vowel: prev.vowel, palatalised: false });
+            out.push(Mora { kana: "ん".to_string(), consonant: "N", vowel: prev.vowel, palatalised: false, coda: false });
             i += 1;
+            continue;
+        }
+        if let Some((len, kana_sym, cons, pal)) = parse_coda_ascii(&chars[i..]) {
+            let Some(prev) = out.last().filter(|p| p.kana != "_" && !p.coda) else {
+                return Err(KanaError::Dangling(c));
+            };
+            out.push(Mora { kana: kana_sym.to_string(), consonant: cons, vowel: prev.vowel, palatalised: pal, coda: true });
+            i += len;
             continue;
         }
         let Some((cons, vowel)) = base(c) else {
@@ -108,7 +145,7 @@ pub fn split_morae(text: &str) -> Result<Vec<Mora>, KanaError> {
                 'あ' | 'え' | 'お' | 'を' => return Err(KanaError::Dangling(chars[i + 1])),
                 _ => (cons, vowel == "i" && v != "i" && !matches!(cons, "sh" | "ch" | "j")),
             };
-            out.push(Mora { kana: format!("{c}{}", chars[i + 1]), consonant: cons2, vowel: v, palatalised: pal });
+            out.push(Mora { kana: format!("{c}{}", chars[i + 1]), consonant: cons2, vowel: v, palatalised: pal, coda: false });
             i += 2;
             continue;
         }
@@ -117,10 +154,10 @@ pub fn split_morae(text: &str) -> Result<Vec<Mora>, KanaError> {
             let v = match s { 'ゃ' => "a", 'ゅ' => "u", _ => "o" };
             // Consonants that are already palatal (し ち じ) just change the vowel.
             let palatal_already = matches!(cons, "sh" | "ch" | "j");
-            out.push(Mora { kana: format!("{c}{s}"), consonant: cons, vowel: v, palatalised: !palatal_already });
+            out.push(Mora { kana: format!("{c}{s}"), consonant: cons, vowel: v, palatalised: !palatal_already, coda: false });
             i += 2;
         } else {
-            out.push(Mora { kana: c.to_string(), consonant: cons, vowel, palatalised: false });
+            out.push(Mora { kana: c.to_string(), consonant: cons, vowel, palatalised: false, coda: false });
             i += 1;
         }
     }
@@ -130,6 +167,7 @@ pub fn split_morae(text: &str) -> Result<Vec<Mora>, KanaError> {
 /// Romaji of a mora for file names (Hepburn-like, ASCII only).
 pub fn romaji(m: &Mora) -> String {
     if m.kana == "ー" { return "-".to_string(); }
+    if m.coda { return m.kana.clone(); }
     if m.consonant == "N" { return "N".to_string(); }
     if m.consonant == "_" { return "_".to_string(); }
     let c = match m.consonant { "hy" => "h", "ng" => "ng", x => x };
@@ -258,5 +296,25 @@ mod tests {
         assert_eq!(spell("あ_"), ["a"]);
         assert_eq!(split_morae("_ん"), Err(KanaError::Dangling('ん')));
         assert_eq!(romaji(&split_morae("あ_い").unwrap()[1]), "_");
+    }
+
+    #[test]
+    fn coda_ascii_consonants_and_breath_r() {
+        let m = split_morae("かんk").unwrap();
+        assert_eq!(m.len(), 3);
+        assert!(m[2].coda && m[2].consonant == "k" && m[2].vowel == "a" && m[2].kana == "k");
+        assert_eq!(m.iter().map(romaji).collect::<Vec<_>>().join(""), "kaNk");
+
+        let m2 = split_morae("あsh_さky").unwrap();
+        assert_eq!(m2.iter().map(romaji).collect::<Vec<_>>().join(""), "ash_saky");
+        assert!(m2[1].coda && m2[1].consonant == "sh");
+        assert!(m2[4].coda && m2[4].consonant == "k" && m2[4].palatalised);
+
+        let mr = split_morae("あ R").unwrap();
+        assert!(mr[1].coda && mr[1].consonant == "R" && mr[1].kana == "R");
+
+        assert_eq!(split_morae("k"), Err(KanaError::Dangling('k')));
+        assert_eq!(split_morae("あkい"), Err(KanaError::Unsupported('k')));
+        assert_eq!(split_morae("あx"), Err(KanaError::Unsupported('x')));
     }
 }

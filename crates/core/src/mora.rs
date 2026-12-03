@@ -95,6 +95,8 @@ pub fn consonant_table() -> Vec<ConsonantSpec> {
     v.push(c("N", Nasal, true, &[]));
     v.push(c("v", Fricative, true, &[(Lip, "ll-labial-fricative")]));
     v.push(c("_", Rest, false, &[]));
+    // Ending breath (`a R`): soft glottal opening as the lung pressure fades out.
+    v.push(c("R", Glottal, false, &[]));
     v
 }
 
@@ -208,7 +210,18 @@ pub fn build_sequence(items: &[MoraItem], opts: &MoraOptions) -> (GestureScore, 
     let mut slots = vec![];
     let mut t = opts.lead_s;
     for it in items {
-        let (hold, vowel_hold) = if it.consonant.manner == Manner::Rest { (opts.rest_s, 0.0) } else if it.moraic { (opts.moraic_nasal_s, 0.0) } else { (consonant_timing(it.consonant.manner).0, opts.vowel_hold_s) };
+        let (hold, vowel_hold) = if it.consonant.manner == Manner::Rest {
+            (opts.rest_s, 0.0)
+        } else if it.moraic {
+            let d = if it.consonant.manner == Manner::Nasal {
+                opts.moraic_nasal_s
+            } else {
+                consonant_timing(it.consonant.manner).0.max(0.12)
+            };
+            (d, 0.0)
+        } else {
+            (consonant_timing(it.consonant.manner).0, opts.vowel_hold_s)
+        };
         slots.push(Slot { start: t, consonant_end: t + hold, end: t + hold + vowel_hold });
         t += hold + vowel_hold;
     }
@@ -299,7 +312,7 @@ pub fn build_sequence(items: &[MoraItem], opts: &MoraOptions) -> (GestureScore, 
     let mut pressure = vec![off(opts.lead_s)];
     let mut cursor = opts.lead_s;
     for (it, slot) in items.iter().zip(&slots) {
-        if it.consonant.manner == Manner::Rest {
+        if it.consonant.manner == Manner::Rest || it.consonant.symbol == "R" {
             if slot.start > cursor + 1e-12 { pressure.push(on(slot.start - cursor)); }
             pressure.push(off(slot.end - slot.start));
             cursor = slot.end;

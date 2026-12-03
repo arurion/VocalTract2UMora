@@ -151,10 +151,10 @@ pub fn build_items(morae: &[Mora]) -> Result<Vec<MoraItem>, String> {
     let table = consonant_table();
     let mut items = vec![];
     for (k, m) in morae.iter().enumerate() {
-        let moraic = m.consonant == "N";
-        let symbol = if moraic { moraic_nasal_symbol(morae.get(k + 1).map(|n| n.consonant)) } else { m.consonant };
+        let moraic_nasal = m.consonant == "N";
+        let symbol = if moraic_nasal { moraic_nasal_symbol(morae.get(k + 1).map(|n| n.consonant)) } else { m.consonant };
         let spec = table.iter().find(|c| c.symbol == symbol).ok_or_else(|| format!("子音 {} は未対応です", m.consonant))?;
-        items.push(MoraItem { consonant: spec.clone(), vowel: m.vowel.to_string(), palatalised: m.palatalised, moraic });
+        items.push(MoraItem { consonant: spec.clone(), vowel: m.vowel.to_string(), palatalised: m.palatalised, moraic: moraic_nasal || m.coda });
     }
     if items.is_empty() { return Err("モーラがありません".to_string()); }
     Ok(items)
@@ -196,6 +196,15 @@ pub fn render_line(sp: &Speaker, editor: &ConsonantEditor, index: usize, morae: 
         let head = ctx == Context::Head;
         // A VC / VCV segment starts no earlier than the steady part of the previous sound.
         let floor = prev.map(|j| if items[j].moraic { slots[j].start + 0.05 } else { slots[j].consonant_end + 0.03 }).unwrap_or(0.0);
+        if m.coda {
+            if !head && ((spec.symbol == "R" && matches!(opts.style, OtoStyle::Vcv | OtoStyle::Cvvc)) || opts.style == OtoStyle::Cvvc) {
+                let closing = matches!(spec.manner, Manner::Plosive | Manner::Affricate | Manner::Tap | Manner::Nasal);
+                let ev = detect_moraic_nasal(&r, slot.start, slot.end, closing);
+                let vc = OtoEvents { release_s: Some(slot.end - 0.01), ..ev };
+                entries.push(compute_oto_vc(&vc, total, floor).to_entry(&name, &format!("{} {}", ctx.romaji(), m.kana)));
+            }
+            continue;
+        }
         if items[k].moraic {
             // ん (n m ng) or ン (nasalised vowel N): a segment of its own, ending with the nasal
             // so that the next mora is not part of it. Not used for the level of the line.
@@ -770,5 +779,16 @@ mod tests {
         stitched.extend_from_slice(&plan.trailer);
         assert_eq!(stitched.len() as u64, plan.total_bytes);
         assert_eq!(stitched, assembled.report.zip);
+    }
+
+    #[test]
+    fn coda_consonants_and_breath_r_render_with_vc_oto() {
+        let (entries, total) = aliases(OtoStyle::Cvvc, "_あかいかんk");
+        let names: Vec<&str> = entries.iter().map(|e| e.alias.as_str()).collect();
+        assert_eq!(names, ["- あ", "あ", "か", "a k", "い", "か", "i k", "ん", "a ng", "n k"]);
+        for e in &entries { sane(e, total); }
+        let (r_entries, r_total) = aliases(OtoStyle::Vcv, "_あR");
+        assert_eq!(r_entries.iter().map(|e| e.alias.as_str()).collect::<Vec<_>>(), ["- あ", "a R"]);
+        for e in &r_entries { sane(e, r_total); }
     }
 }
