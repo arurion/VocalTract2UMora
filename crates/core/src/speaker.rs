@@ -116,6 +116,7 @@ pub struct Speaker {
     pub anatomy: Anatomy,
     pub shapes: Vec<Shape>,
     pub glottis_shapes: Vec<GlottisShape>,
+    pub glottis_static: crate::glottis::Static,
 }
 
 fn points(node: &Node, count: usize) -> Result<Vec<[f64; 2]>, String> {
@@ -241,10 +242,24 @@ impl Speaker {
             shapes.push(Shape { name: s.attr("name").unwrap_or("").to_string(), params: values });
         }
 
-        // Glottis shapes of the selected geometric glottis model (first one of that type).
+        // Glottis static parameters and shapes of the geometric glottis model (first one of that type).
         let mut glottis_shapes = vec![];
+        let mut glottis_static = crate::glottis::Static::default();
         if let Ok(models) = root.child("glottis_models") {
             if let Some(m) = models.children_named("glottis_model").find(|m| m.attr("type") == Some("Geometric glottis")) {
+                if let Ok(sp) = m.child("static_params") {
+                    for p in sp.children_named("param") {
+                        let Ok(val) = p.attr_f64("neutral") else { continue };
+                        match p.attr("name") {
+                            Some("RT") => glottis_static.rest_thickness = val,
+                            Some("RL") => glottis_static.rest_length = val,
+                            Some("RF0") => glottis_static.rest_f0 = val,
+                            Some("CL") => glottis_static.chink_length = val,
+                            _ => {}
+                        }
+                    }
+                    glottis_static = glottis_static.restricted();
+                }
                 if let Ok(sh) = m.child("shapes") {
                     for s in sh.children_named("shape") {
                         let values = s.children_named("control_param")
@@ -255,7 +270,7 @@ impl Speaker {
                 }
             }
         }
-        Ok(Speaker { params, anatomy, shapes, glottis_shapes })
+        Ok(Speaker { params, anatomy, shapes, glottis_shapes, glottis_static })
     }
 
     pub fn shape(&self, name: &str) -> Option<&Shape> {
@@ -342,6 +357,15 @@ mod tests {
         let plosive = s.glottis_shape("voiceless-plosive").unwrap();
         // A voiceless plosive opens the glottis much wider than modal voice.
         assert!(plosive.get("XB").unwrap() > modal.get("XB").unwrap() + 0.05);
+        assert_eq!(s.glottis_static, crate::glottis::Static::default());
+        let custom_xml = JD3
+            .replace("name=\"RL\"  description=\"Rest length\"    unit=\"cm\" min=\"0.500000\"  max=\"2.000000\"   neutral=\"1.600000\"",
+                     "name=\"RL\"  description=\"Rest length\"    unit=\"cm\" min=\"0.500000\"  max=\"2.000000\"   neutral=\"1.100000\"")
+            .replace("name=\"RF0\" description=\"Rest f0\"        unit=\"Hz\" min=\"50.000000\" max=\"400.000000\" neutral=\"120.000000\"",
+                     "name=\"RF0\" description=\"Rest f0\"        unit=\"Hz\" min=\"50.000000\" max=\"400.000000\" neutral=\"210.000000\"");
+        let custom = Speaker::from_xml(&custom_xml).unwrap();
+        assert!((custom.glottis_static.rest_length - 1.1).abs() < 1e-9);
+        assert!((custom.glottis_static.rest_f0 - 210.0).abs() < 1e-9);
     }
 
     #[test]

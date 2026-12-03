@@ -121,12 +121,35 @@ impl Default for Static {
 }
 
 impl Static {
-    pub fn restricted(mut self) -> Self {
-        self.rest_thickness = self.rest_thickness.clamp(0.3, 1.0);
-        self.rest_length = self.rest_length.clamp(0.5, 2.0);
-        self.rest_f0 = self.rest_f0.clamp(50.0, 400.0);
-        self.chink_length = self.chink_length.clamp(0.1, 0.5);
-        self
+    pub fn restricted(self) -> Self {
+        let d = Self::default();
+        let fit = |v: f64, lo: f64, hi: f64, fb: f64| if v.is_finite() { v.clamp(lo, hi) } else { fb };
+        Static {
+            rest_thickness: fit(self.rest_thickness, 0.3, 1.0, d.rest_thickness),
+            rest_length: fit(self.rest_length, 0.5, 2.0, d.rest_length),
+            rest_f0: fit(self.rest_f0, 50.0, 400.0, d.rest_f0),
+            chink_length: fit(self.chink_length, 0.1, 0.5, d.chink_length),
+        }
+    }
+
+    /// Scales the vocal fold dimensions and natural f0 proportionally to the vocal tract length.
+    /// Keeps `self` unchanged (restricted) when `reference` and `target` share the same length.
+    pub fn scaled(self, reference: &crate::geometry::SpeakerGeometry, target: &crate::geometry::SpeakerGeometry) -> Self {
+        if !reference.tract_length_cm.is_finite() || reference.tract_length_cm <= 0.0
+            || !target.tract_length_cm.is_finite() || target.tract_length_cm <= 0.0
+        {
+            return self.restricted();
+        }
+        let size = target.tract_length_cm / reference.tract_length_cm;
+        if (size - 1.0).abs() < 1e-12 {
+            return self.restricted();
+        }
+        Static {
+            rest_thickness: self.rest_thickness * size,
+            rest_length: self.rest_length * size,
+            rest_f0: self.rest_f0 / size,
+            chink_length: self.chink_length * size,
+        }.restricted()
     }
 }
 
@@ -334,5 +357,20 @@ mod tests {
         let c = Control { f0: 5000.0, pressure: -3.0, ..Control::default() }.restricted();
         assert_eq!(c.f0, 600.0);
         assert_eq!(c.pressure, 0.0);
+    }
+
+    #[test]
+    fn static_scales_with_vocal_tract_length() {
+        let reference = crate::geometry::SpeakerGeometry { tract_length_cm: 16.9, oral_ratio: 0.5, nasal_volume_scale: 1.0 };
+        let same = Static::default().scaled(&reference, &reference);
+        assert_eq!(same, Static::default());
+
+        let child = crate::geometry::SpeakerGeometry { tract_length_cm: 11.5, oral_ratio: 0.5, nasal_volume_scale: 1.0 };
+        let scaled = Static::default().scaled(&reference, &child);
+        assert!(scaled.rest_length < Static::default().rest_length);
+        assert!(scaled.rest_thickness < Static::default().rest_thickness);
+        assert!(scaled.chink_length < Static::default().chink_length);
+        assert!(scaled.rest_f0 > Static::default().rest_f0);
+        assert_eq!(scaled, scaled.restricted());
     }
 }
