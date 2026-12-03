@@ -29,7 +29,9 @@ function render(id: number, index: number, text: string, s: RenderSettings) {
       }
       const crc32 = line.wav_crc32;
       const wav = line.wav();
-      post({ type: "done", id, name: line.wav_name, wav, crc32, aliases, times }, [wav.buffer]);
+      const frqCrc32 = line.frq_crc32;
+      const frq = line.frq();
+      post({ type: "done", id, name: line.wav_name, wav, crc32, frq, frqCrc32, aliases, times }, [wav.buffer, frq.buffer]);
     } finally {
       line.free();
     }

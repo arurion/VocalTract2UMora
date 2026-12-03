@@ -49,6 +49,8 @@ pub struct TraceSample {
     pub lung_pressure_dpa: f64,
     /// Radiated volume velocity (cm^3/s).
     pub flow: f64,
+    /// Glottal control fundamental frequency (Hz).
+    pub f0_hz: f64,
 }
 
 /// Sagittal contours at one curve step, for the scrub preview.
@@ -216,6 +218,7 @@ pub fn render_score(sp: &Speaker, editor: &ConsonantEditor, score: &GestureScore
                 glottal_amplitude_cm: synth.glottis.derived.amplitude,
                 lung_pressure_dpa: synth.glottis.control.pressure,
                 flow: synth.last_flow(),
+                f0_hz: synth.glottis.control.f0,
             });
         }
     }

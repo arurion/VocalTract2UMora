@@ -189,11 +189,13 @@ export function createExportView(): View {
       const asm = new_assembler();
       for (const b of bad) asm.add_error(b);
       const wavBlobs: (Blob | null)[] = [];
+      const frqBlobs: (Blob | null)[] = [];
       for (let i = 0; i < outcomes.length; i++) {
         const o = outcomes[i];
         if (o.ok) {
-          const idx = asm.add_wav_meta(o.name, o.size, o.crc32);
+          const idx = asm.add_wav_meta(o.name, o.size, o.crc32, o.frqSize, o.frqCrc32);
           wavBlobs[idx] = o.wav;
+          frqBlobs[idx] = o.frq;
           o.aliases.forEach((alias, k) => asm.add_meta_entry(idx, alias, Float64Array.from(o.times[k])));
         } else {
           asm.add_error(`${o.job.lineNo}行目「${o.job.text}」: ${o.message}`);
@@ -209,8 +211,12 @@ export function createExportView(): View {
         parts.push(stream.local_header(k) as BlobPart);
         const blob = wavBlobs[idx];
         if (blob) { parts.push(blob); wavBlobs[idx] = null; }
+        parts.push(stream.frq_header(k) as BlobPart);
+        const frq = frqBlobs[idx];
+        if (frq) { parts.push(frq); frqBlobs[idx] = null; }
       }
       wavBlobs.length = 0;
+      frqBlobs.length = 0;
       parts.push(stream.trailer() as BlobPart);
       const zipBlob = new Blob(parts, { type: "application/zip" });
       parts.length = 0;

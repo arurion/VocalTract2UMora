@@ -265,6 +265,9 @@ impl RenderedLine {
     pub fn wav_crc32(&self) -> u32 { vt2umora_core::zip::crc32(&self.inner.wav) }
     pub fn wav(&self) -> Vec<u8> { self.inner.wav.clone() }
     #[wasm_bindgen(getter)]
+    pub fn frq_crc32(&self) -> u32 { vt2umora_core::zip::crc32(&self.inner.frq) }
+    pub fn frq(&self) -> Vec<u8> { self.inner.frq.clone() }
+    #[wasm_bindgen(getter)]
     pub fn entry_count(&self) -> usize { self.inner.entries.len() }
     pub fn entry_alias(&self, k: usize) -> String { self.inner.entries[k].alias.clone() }
     /// `[offset, consonant, cutoff, preutterance, overlap]` in ms.
@@ -300,6 +303,7 @@ impl StreamArchive {
     pub fn kept_count(&self) -> usize { self.inner.kept_indices.len() }
     pub fn kept_index(&self, k: usize) -> usize { self.inner.kept_indices[k] }
     pub fn local_header(&mut self, k: usize) -> Vec<u8> { std::mem::take(&mut self.inner.local_headers[k]) }
+    pub fn frq_header(&mut self, k: usize) -> Vec<u8> { std::mem::take(&mut self.inner.frq_headers[k]) }
     pub fn trailer(&mut self) -> Vec<u8> { std::mem::take(&mut self.inner.trailer) }
     #[wasm_bindgen(getter)]
     pub fn entries(&self) -> usize { self.inner.entries }
@@ -319,7 +323,7 @@ impl Assembler {
     }
     /// Adds a line from its parts (when the result came over `postMessage`): returns its index.
     pub fn add_wav(&mut self, wav_name: &str, wav: Vec<u8>) -> usize {
-        self.results.push(LineResult { wav_name: wav_name.to_string(), wav, entries: vec![] });
+        self.results.push(LineResult { wav_name: wav_name.to_string(), wav, frq: vec![], entries: vec![] });
         self.results.len() - 1
     }
     /// `times` = `[offset, consonant, cutoff, preutterance, overlap]`.
@@ -328,10 +332,10 @@ impl Assembler {
         let wav = self.results[line].wav_name.clone();
         self.results[line].entries.push(OtoEntry { wav, alias: alias.to_string(), offset: times[0], consonant: times[1], cutoff: times[2], preutterance: times[3], overlap: times[4] });
     }
-    /// Registers only metadata (`wav_name`, `size`, `crc32`) for streaming ZIP assembly.
-    pub fn add_wav_meta(&mut self, wav_name: &str, size: u32, crc32: u32) -> usize {
+    /// Registers only metadata (`wav_name`, `size`, `crc32`, `frq_size`, `frq_crc32`) for streaming ZIP assembly.
+    pub fn add_wav_meta(&mut self, wav_name: &str, size: u32, crc32: u32, frq_size: u32, frq_crc32: u32) -> usize {
         let index = self.metas.len();
-        self.metas.push(WavMeta { index, wav_name: wav_name.to_string(), size, crc32, entries: vec![] });
+        self.metas.push(WavMeta { index, wav_name: wav_name.to_string(), size, crc32, frq_size, frq_crc32, entries: vec![] });
         index
     }
     /// Adds an oto entry for a line registered via `add_wav_meta`.
