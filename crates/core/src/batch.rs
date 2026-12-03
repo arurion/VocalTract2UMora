@@ -279,25 +279,134 @@ pub struct Assembled {
     pub oto_text: String,
 }
 
+fn dedupe_refs<'a, I>(entries: I) -> Vec<OtoEntry>
+where
+    I: IntoIterator<Item = &'a OtoEntry>,
+{
+    let mut seen = std::collections::HashSet::new();
+    entries.into_iter().filter(|e| seen.insert(e.alias.clone())).cloned().collect()
+}
+
+fn assemble_inner(results: Vec<LineResult>, errors: Vec<String>, character_name: &str, with_text: bool) -> Result<Assembled, String> {
+    let entries = dedupe_refs(results.iter().flat_map(|r| r.entries.iter()));
+    let oto = oto_ini_bytes(&entries).map_err(|c| format!("alias に Shift_JIS で表せない文字「{c}」があります"))?;
+    let oto_text = if with_text { entries.iter().map(|e| e.to_line() + "\n").collect() } else { String::new() };
+    let used: std::collections::HashSet<String> = entries.iter().map(|e| e.wav.clone()).collect();
+    let entry_count = entries.len();
+    drop(entries);
+
+    let char_bytes = format!("name={character_name}\r\n").into_bytes();
+    let mut files = 0usize;
+    let mut data_bytes = crate::zip::local_header_len("oto.ini") + oto.len()
+        + crate::zip::local_header_len("character.txt") + char_bytes.len();
+    let mut central_bytes = crate::zip::central_entry_len("oto.ini") + crate::zip::central_entry_len("character.txt");
+    for r in &results {
+        if used.contains(&r.wav_name) {
+            files += 1;
+            data_bytes += crate::zip::local_header_len(&r.wav_name) + r.wav.len();
+            central_bytes += crate::zip::central_entry_len(&r.wav_name);
+        }
+    }
+    let mut z = ZipWriter::with_capacity(data_bytes + central_bytes + crate::zip::EOCD_LEN, central_bytes);
+    for r in results {
+        if used.contains(&r.wav_name) {
+            z.add(&r.wav_name, &r.wav);
+        }
+        // Each `LineResult` is dropped here so its WAV buffer is released immediately.
+    }
+    z.add("oto.ini", &oto);
+    z.add("character.txt", &char_bytes);
+    let zip = z.finish();
+    Ok(Assembled {
+        report: BuildReport { zip, errors, entries: entry_count, files },
+        oto_text,
+    })
+}
+
 /// Like `assemble_voicebank`, and also returns the oto.ini text.
 pub fn assemble_voicebank_with_text(results: Vec<LineResult>, errors: Vec<String>, character_name: &str) -> Result<Assembled, String> {
-    let all: Vec<OtoEntry> = results.iter().flat_map(|r| r.entries.clone()).collect();
-    let text: String = dedupe_entries(all).iter().map(|e| e.to_line() + "\n").collect();
-    let report = assemble_voicebank(results, errors, character_name)?;
-    Ok(Assembled { report, oto_text: text })
+    assemble_inner(results, errors, character_name, true)
 }
 
 /// Bundles rendered lines into a voicebank: equal aliases are reduced to the first one, WAV files
 /// without any remaining entry are left out. (The rendering of the lines can happen anywhere,
 /// e.g. in parallel workers; `index` of `render_line` must be the position in `results`.)
 pub fn assemble_voicebank(results: Vec<LineResult>, errors: Vec<String>, character_name: &str) -> Result<BuildReport, String> {
-    let all: Vec<OtoEntry> = results.iter().flat_map(|r| r.entries.clone()).collect();
-    let entries = dedupe_entries(all);
-    let used: std::collections::HashSet<&str> = entries.iter().map(|e| e.wav.as_str()).collect();
-    let files: Vec<(String, Vec<u8>)> = results.iter().filter(|r| used.contains(r.wav_name.as_str())).map(|r| (r.wav_name.clone(), r.wav.clone())).collect();
+    assemble_inner(results, errors, character_name, false).map(|a| a.report)
+}
+
+/// Lightweight per-line metadata for streaming ZIP assembly without keeping WAV bytes in Rust/Wasm.
+#[derive(Debug, Clone)]
+pub struct WavMeta {
+    pub index: usize,
+    pub wav_name: String,
+    pub size: u32,
+    pub crc32: u32,
+    pub entries: Vec<OtoEntry>,
+}
+
+/// Streaming ZIP manifest produced from `WavMeta` without buffering WAV bytes.
+#[derive(Debug, Clone)]
+pub struct StreamPlan {
+    pub kept_indices: Vec<usize>,
+    pub local_headers: Vec<Vec<u8>>,
+    pub trailer: Vec<u8>,
+    pub oto_text: String,
+    pub errors: Vec<String>,
+    pub entries: usize,
+    pub files: usize,
+    pub total_bytes: u64,
+}
+
+/// Produces a byte-identical ZIP manifest (`local_headers` + external WAV bytes + `trailer`)
+/// without holding WAV buffers in memory.
+pub fn assemble_voicebank_stream(metas: Vec<WavMeta>, errors: Vec<String>, character_name: &str) -> Result<StreamPlan, String> {
+    let entries = dedupe_refs(metas.iter().flat_map(|m| m.entries.iter()));
     let oto = oto_ini_bytes(&entries).map_err(|c| format!("alias に Shift_JIS で表せない文字「{c}」があります"))?;
-    let zip = voicebank_zip(&files, &oto, character_name);
-    Ok(BuildReport { zip, errors, entries: entries.len(), files: files.len() })
+    let oto_text: String = entries.iter().map(|e| e.to_line() + "\n").collect();
+    let used: std::collections::HashSet<String> = entries.iter().map(|e| e.wav.clone()).collect();
+    let entry_count = entries.len();
+    drop(entries);
+
+    let mut kept_indices = Vec::new();
+    let mut local_headers = Vec::new();
+    let mut dir: Vec<(String, u32, u32, u32)> = Vec::new();
+    let mut offset: u64 = 0;
+
+    for m in metas {
+        if used.contains(&m.wav_name) {
+            let hdr = crate::zip::local_file_header(&m.wav_name, m.size, m.crc32);
+            dir.push((m.wav_name, m.size, m.crc32, offset as u32));
+            offset += hdr.len() as u64 + m.size as u64;
+            kept_indices.push(m.index);
+            local_headers.push(hdr);
+        }
+    }
+
+    let char_bytes = format!("name={character_name}\r\n").into_bytes();
+    let oto_size = oto.len() as u32;
+    let oto_crc = crate::zip::crc32(&oto);
+    let oto_hdr = crate::zip::local_file_header("oto.ini", oto_size, oto_crc);
+    dir.push(("oto.ini".to_string(), oto_size, oto_crc, offset as u32));
+    offset += oto_hdr.len() as u64 + oto.len() as u64;
+
+    let char_size = char_bytes.len() as u32;
+    let char_crc = crate::zip::crc32(&char_bytes);
+    let char_hdr = crate::zip::local_file_header("character.txt", char_size, char_crc);
+    dir.push(("character.txt".to_string(), char_size, char_crc, offset as u32));
+    offset += char_hdr.len() as u64 + char_bytes.len() as u64;
+
+    let cd = crate::zip::central_directory_and_eocd(&dir, offset as u32);
+    let mut trailer = Vec::with_capacity(oto_hdr.len() + oto.len() + char_hdr.len() + char_bytes.len() + cd.len());
+    trailer.extend_from_slice(&oto_hdr);
+    trailer.extend_from_slice(&oto);
+    trailer.extend_from_slice(&char_hdr);
+    trailer.extend_from_slice(&char_bytes);
+    trailer.extend_from_slice(&cd);
+    let total_bytes = offset + cd.len() as u64;
+    let files = kept_indices.len();
+
+    Ok(StreamPlan { kept_indices, local_headers, trailer, oto_text, errors, entries: entry_count, files, total_bytes })
 }
 
 /// Renders every line of a recording list one after the other and bundles the voicebank.
@@ -623,5 +732,43 @@ mod tests {
         assert_eq!(suggest_style("# 単独音\n"), OtoStyle::Single);
         assert_eq!(suggest_style("あ\nい\n_あかさ\n"), OtoStyle::Vcv);
         assert_eq!(suggest_style("_あ\n_い\n_う\n_え\n_お\n"), OtoStyle::Single);
+    }
+
+    #[test]
+    fn stream_plan_concatenation_matches_assemble_voicebank_byte_for_byte() {
+        let sp = Speaker::from_xml(JD3).unwrap();
+        let ed = ConsonantEditor::from_speaker(&sp).unwrap();
+        let opts = BatchOptions { style: OtoStyle::Single, ..BatchOptions::default() };
+        let r0 = render_line(&sp, &ed, 0, &split_morae("あか").unwrap(), &opts).unwrap();
+        let r1 = render_line(&sp, &ed, 1, &split_morae("かあ").unwrap(), &opts).unwrap(); // repeats あ, か -> dropped
+        let r2 = render_line(&sp, &ed, 2, &split_morae("さた").unwrap(), &opts).unwrap();
+        let raw_wavs = [r0.wav.clone(), r1.wav.clone(), r2.wav.clone()];
+        let metas: Vec<WavMeta> = [(&r0, 0), (&r1, 1), (&r2, 2)]
+            .into_iter()
+            .map(|(r, idx)| WavMeta {
+                index: idx,
+                wav_name: r.wav_name.clone(),
+                size: r.wav.len() as u32,
+                crc32: crate::zip::crc32(&r.wav),
+                entries: r.entries.clone(),
+            })
+            .collect();
+
+        let assembled = assemble_voicebank_with_text(vec![r0, r1, r2], vec!["err1".into()], "テスト").unwrap();
+        let plan = assemble_voicebank_stream(metas, vec!["err1".into()], "テスト").unwrap();
+
+        assert_eq!(plan.kept_indices, vec![0, 2]);
+        assert_eq!(plan.files, assembled.report.files);
+        assert_eq!(plan.entries, assembled.report.entries);
+        assert_eq!(plan.oto_text, assembled.oto_text);
+
+        let mut stitched = Vec::new();
+        for (hdr, &idx) in plan.local_headers.iter().zip(&plan.kept_indices) {
+            stitched.extend_from_slice(hdr);
+            stitched.extend_from_slice(&raw_wavs[idx]);
+        }
+        stitched.extend_from_slice(&plan.trailer);
+        assert_eq!(stitched.len() as u64, plan.total_bytes);
+        assert_eq!(stitched, assembled.report.zip);
     }
 }

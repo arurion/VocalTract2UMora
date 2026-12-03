@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use vt2umora_core::batch::{self, Assembled, BatchOptions, LineResult, OtoStyle};
+use vt2umora_core::batch::{self, Assembled, BatchOptions, LineResult, OtoStyle, StreamPlan, WavMeta};
 use vt2umora_core::consonant::ConsonantEditor;
 use vt2umora_core::geometry::SpeakerGeometry;
 use vt2umora_core::lf::{self, LfError, LfShape, VoiceParams};
@@ -261,6 +261,8 @@ pub struct RenderedLine {
 impl RenderedLine {
     #[wasm_bindgen(getter)]
     pub fn wav_name(&self) -> String { self.inner.wav_name.clone() }
+    #[wasm_bindgen(getter)]
+    pub fn wav_crc32(&self) -> u32 { vt2umora_core::zip::crc32(&self.inner.wav) }
     pub fn wav(&self) -> Vec<u8> { self.inner.wav.clone() }
     #[wasm_bindgen(getter)]
     pub fn entry_count(&self) -> usize { self.inner.entries.len() }
@@ -276,13 +278,37 @@ impl RenderedLine {
 #[wasm_bindgen]
 pub struct Assembler {
     results: Vec<LineResult>,
+    metas: Vec<WavMeta>,
     errors: Vec<String>,
     built: Option<Assembled>,
 }
 
 #[wasm_bindgen]
 pub fn new_assembler() -> Assembler {
-    Assembler { results: vec![], errors: vec![], built: None }
+    Assembler { results: vec![], metas: vec![], errors: vec![], built: None }
+}
+
+/// Streaming ZIP manifest built without copying WAV bytes into Wasm memory.
+#[wasm_bindgen]
+pub struct StreamArchive {
+    inner: StreamPlan,
+}
+
+#[wasm_bindgen]
+impl StreamArchive {
+    #[wasm_bindgen(getter)]
+    pub fn kept_count(&self) -> usize { self.inner.kept_indices.len() }
+    pub fn kept_index(&self, k: usize) -> usize { self.inner.kept_indices[k] }
+    pub fn local_header(&mut self, k: usize) -> Vec<u8> { std::mem::take(&mut self.inner.local_headers[k]) }
+    pub fn trailer(&mut self) -> Vec<u8> { std::mem::take(&mut self.inner.trailer) }
+    #[wasm_bindgen(getter)]
+    pub fn entries(&self) -> usize { self.inner.entries }
+    #[wasm_bindgen(getter)]
+    pub fn files(&self) -> usize { self.inner.files }
+    #[wasm_bindgen(getter)]
+    pub fn total_bytes(&self) -> f64 { self.inner.total_bytes as f64 }
+    pub fn oto_text(&self) -> String { self.inner.oto_text.clone() }
+    pub fn errors(&self) -> Vec<String> { self.inner.errors.clone() }
 }
 
 #[wasm_bindgen]
@@ -302,8 +328,25 @@ impl Assembler {
         let wav = self.results[line].wav_name.clone();
         self.results[line].entries.push(OtoEntry { wav, alias: alias.to_string(), offset: times[0], consonant: times[1], cutoff: times[2], preutterance: times[3], overlap: times[4] });
     }
+    /// Registers only metadata (`wav_name`, `size`, `crc32`) for streaming ZIP assembly.
+    pub fn add_wav_meta(&mut self, wav_name: &str, size: u32, crc32: u32) -> usize {
+        let index = self.metas.len();
+        self.metas.push(WavMeta { index, wav_name: wav_name.to_string(), size, crc32, entries: vec![] });
+        index
+    }
+    /// Adds an oto entry for a line registered via `add_wav_meta`.
+    pub fn add_meta_entry(&mut self, line: usize, alias: &str, times: &[f64]) {
+        if times.len() != 5 { return; }
+        let wav = self.metas[line].wav_name.clone();
+        self.metas[line].entries.push(OtoEntry { wav, alias: alias.to_string(), offset: times[0], consonant: times[1], cutoff: times[2], preutterance: times[3], overlap: times[4] });
+    }
     /// A line that could not be rendered ("N行目「...」: reason").
     pub fn add_error(&mut self, message: &str) { self.errors.push(message.to_string()); }
+    /// Builds the streaming ZIP headers and trailer without holding WAV data in Wasm.
+    pub fn finish_stream(&mut self, character_name: &str) -> Result<StreamArchive, JsError> {
+        let plan = batch::assemble_voicebank_stream(std::mem::take(&mut self.metas), std::mem::take(&mut self.errors), character_name).map_err(|e| JsError::new(&e))?;
+        Ok(StreamArchive { inner: plan })
+    }
     /// Builds the voicebank; afterwards `zip`, `entries`, `files` and `oto_text` can be read.
     pub fn finish(&mut self, character_name: &str) -> Result<(), JsError> {
         let r = batch::assemble_voicebank_with_text(std::mem::take(&mut self.results), std::mem::take(&mut self.errors), character_name).map_err(|e| JsError::new(&e))?;
@@ -311,6 +354,8 @@ impl Assembler {
         Ok(())
     }
     pub fn zip(&self) -> Vec<u8> { self.built.as_ref().map(|b| b.report.zip.clone()).unwrap_or_default() }
+    /// Moves the built ZIP bytes out without cloning.
+    pub fn take_zip(&mut self) -> Vec<u8> { self.built.as_mut().map(|b| std::mem::take(&mut b.report.zip)).unwrap_or_default() }
     #[wasm_bindgen(getter)]
     pub fn entries(&self) -> usize { self.built.as_ref().map(|b| b.report.entries).unwrap_or(0) }
     #[wasm_bindgen(getter)]

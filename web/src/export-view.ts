@@ -188,28 +188,43 @@ export function createExportView(): View {
       });
       const asm = new_assembler();
       for (const b of bad) asm.add_error(b);
-      for (const o of outcomes) {
+      const wavBlobs: (Blob | null)[] = [];
+      for (let i = 0; i < outcomes.length; i++) {
+        const o = outcomes[i];
         if (o.ok) {
-          const idx = asm.add_wav(o.name, o.wav);
-          o.aliases.forEach((alias, k) => asm.add_entry(idx, alias, Float64Array.from(o.times[k])));
+          const idx = asm.add_wav_meta(o.name, o.size, o.crc32);
+          wavBlobs[idx] = o.wav;
+          o.aliases.forEach((alias, k) => asm.add_meta_entry(idx, alias, Float64Array.from(o.times[k])));
         } else {
           asm.add_error(`${o.job.lineNo}行目「${o.job.text}」: ${o.message}`);
         }
       }
+      outcomes.length = 0;
       const name = st.name.trim() || "VT2UMora";
-      asm.finish(name);
-      const zip = asm.zip();
+      const stream = asm.finish_stream(name);
+      asm.free();
+      const parts: BlobPart[] = [];
+      for (let k = 0; k < stream.kept_count; k++) {
+        const idx = stream.kept_index(k);
+        parts.push(stream.local_header(k) as BlobPart);
+        const blob = wavBlobs[idx];
+        if (blob) { parts.push(blob); wavBlobs[idx] = null; }
+      }
+      wavBlobs.length = 0;
+      parts.push(stream.trailer() as BlobPart);
+      const zipBlob = new Blob(parts, { type: "application/zip" });
+      parts.length = 0;
       if (zipUrl) URL.revokeObjectURL(zipUrl);
-      zipUrl = URL.createObjectURL(new Blob([zip as BlobPart], { type: "application/zip" }));
+      zipUrl = URL.createObjectURL(zipBlob);
       zipName = `${name}.zip`;
-      showOto(asm.oto_text());
-      const errs = asm.errors();
+      showOto(stream.oto_text());
+      const errs = stream.errors();
       const secs = (performance.now() - t0) / 1000;
       issues.innerHTML = errs.slice(0, 3).map((b) => `<p>${esc(b)}</p>`).join("") + (errs.length > 3 ? `<p>ほか ${errs.length - 3} 行</p>` : "");
       setProgress(jobs.length, jobs.length, "完了", `${fmtDuration(secs)}かかりました`);
-      say(`oto ${asm.entries} 件 · WAV ${asm.files} 本 · ${(zip.length / 1048576).toFixed(1)} MB` + (errs.length ? ` · 読めなかった行 ${errs.length}` : ""));
+      say(`oto ${stream.entries} 件 · WAV ${stream.files} 本 · ${(zipBlob.size / 1048576).toFixed(1)} MB` + (errs.length ? ` · 読めなかった行 ${errs.length}` : ""));
       dl.disabled = false;
-      asm.free();
+      stream.free();
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") { setProgress(0, 0, "中止しました", ""); say(""); }
       else { setProgress(0, 0, "生成できませんでした", ""); say(String(e instanceof Error ? e.message : e), true); }

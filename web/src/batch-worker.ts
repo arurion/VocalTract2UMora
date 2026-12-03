@@ -27,8 +27,9 @@ function render(id: number, index: number, text: string, s: RenderSettings) {
         aliases.push(line.entry_alias(k));
         times.push(Array.from(line.entry_times(k)));
       }
+      const crc32 = line.wav_crc32;
       const wav = line.wav();
-      post({ type: "done", id, name: line.wav_name, wav, aliases, times }, [wav.buffer]);
+      post({ type: "done", id, name: line.wav_name, wav, crc32, aliases, times }, [wav.buffer]);
     } finally {
       line.free();
     }
