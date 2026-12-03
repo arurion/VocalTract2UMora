@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { builtin_list, new_assembler, plan_list, suggest_list_style } from "./wasm-pkg/vt2umora_wasm.js";
 import { buildSlider, esc, fmtPitch, group, segmented, type Slider, type View } from "./controls";
+import { decodeTextBytes } from "./text-decode";
 import { runBatch, type Job, type Outcome } from "./batch-runner";
 import { consonantState } from "./consonant-store";
 import { currentSpeakerXml } from "./speaker-store";
@@ -120,12 +121,14 @@ export function createExportView(): View {
   picker.addEventListener("change", async () => {
     const f = picker.files?.[0]; picker.value = "";
     if (!f || running) return;
-    list.value = await f.text();
+    const decoded = decodeTextBytes(new Uint8Array(await f.arrayBuffer()));
+    list.value = decoded.text;
     const detected = suggest_list_style(list.value) as Style;
     applySuggestedStyle(detected);
     refreshList();
     const label = STYLES.find((s) => s.id === detected)?.label ?? detected;
-    info.textContent += ` · 形式を「${label}」と判定`;
+    const encNote = decoded.encoding === "shift_jis" ? " · Shift_JIS として読み込み" : "";
+    info.textContent += `${encNote} · 形式を「${label}」と判定`;
   });
   $("e-builtin").addEventListener("click", () => {
     if (running) return;
