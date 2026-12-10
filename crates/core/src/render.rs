@@ -149,6 +149,10 @@ pub fn render_score(sp: &Speaker, editor: &ConsonantEditor, score: &GestureScore
     let mut vt = VocalTract::from_speaker(sp);
     vt.geometry = opts.speaker_geometry;
     let mut synth = Synthesizer::new(&Tube::default(), fs);
+    synth.glottis.statics = match opts.speaker_geometry {
+        Some(g) => sp.glottis_static.scaled(&vt.reference_geometry, &g.clamped()),
+        None => sp.glottis_static,
+    };
     synth.set_noise_seed(opts.noise_seed);
 
     let mut frames: Vec<GeometryFrame> = vec![];
@@ -333,5 +337,33 @@ mod tests {
         let a = render_score(&sp, &ed, &s, &opts);
         let b = render_score(&sp, &ed, &s, &opts);
         assert_eq!(a.audio, b.audio);
+    }
+
+    #[test]
+    fn speaker_geometry_scales_glottis_without_breaking_voicing() {
+        let (sp, ed) = setup();
+        let mut s = GestureScore::default();
+        s.sequences[gt::VOWEL] = vec![Gesture::shape(0.5, "a", 0.012)];
+        s.sequences[gt::GLOTTAL_SHAPE] = vec![Gesture::shape(0.5, "modal", 0.012)];
+        s.sequences[gt::F0] = vec![Gesture::value(0.5, 260.0, 0.0, 0.03)];
+        s.sequences[gt::PRESSURE] = vec![Gesture::value(0.5, 8000.0, 0.0, 0.005)];
+
+        let child = crate::geometry::SpeakerGeometry { tract_length_cm: 11.5, oral_ratio: 0.45, nasal_volume_scale: 0.6 };
+        let r_child = render_score(&sp, &ed, &s, &RenderOptions { speaker_geometry: Some(child), ..RenderOptions::default() });
+        let r_ref = render_score(&sp, &ed, &s, &RenderOptions::default());
+
+        assert!(r_child.audio.iter().all(|v| v.is_finite() && v.abs() < 5.0));
+        let mean_area = |r: &Rendered| {
+            let tail: Vec<f64> = r.traces.iter().filter(|t| t.t_s >= 0.15).map(|t| t.glottal_area_cm2).collect();
+            tail.iter().sum::<f64>() / tail.len() as f64
+        };
+        let (a_child, a_ref) = (mean_area(&r_child), mean_area(&r_ref));
+        println!("mean glottal area at 260 Hz: ref={a_ref:.4} cm^2, child={a_child:.4} cm^2");
+        assert!(a_child < a_ref * 0.85, "scaled child glottis should have smaller area: {a_child} vs {a_ref}");
+        let rms: f64 = {
+            let tail = &r_child.audio[8820..];
+            (tail.iter().map(|v| v * v).sum::<f64>() / tail.len() as f64).sqrt()
+        };
+        assert!(rms > 1e-3, "child voice must remain strongly voiced: {rms}");
     }
 }
