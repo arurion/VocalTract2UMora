@@ -25,7 +25,7 @@
 | ② 話者ジオメトリ(骨格エディタ) | 完成。**声道長・口腔の割合・鼻腔容積が音声合成に効く**(基準と同じ値、つまり `VocalTract::reference_geometry` の正確な値なら音は不変。画面表示の丸め値 16.8 cm は不変ではない)。話者ファイル(.speaker)の読み込み UI あり(#35)。**声門の静的パラメータの連動は PR #50(未マージ、聴感待ち)** | core `geometry.rs` `tube.rs`(`apply_geometry`)/ web `geometry-view.ts` `geometry-store.ts` |
 | ③ 3 点コーナー母音補間(子音エディタ) | 完成。基準形状 /aCa/ /iCi/ /uCu/ の編集、母音三角形での補間、(子音 × 母音)の手動上書き、JSON 入出力、保存。**編集は音源生成とプレビューに効く** | core `consonant.rs` / wasm `ConsonantModel` / web `consonant-view.ts` |
 | ④ スクラブ・プレビュー | 完成。矢状断面(舌と口蓋の接触を光らせる)、最小断面積(閉鎖の帯)、声門の開き、モーラの帯、再生 | core `render.rs` `batch.rs`(`render_preview`)/ web `scrub-view.ts` |
-| ⑤ バッチ・oto.ini・ZIP | 完成。**単独音 / 連続音(VCV)/ CVVC** の 3 形式、内蔵リスト(くろ州式 8 モーラ構造、145 行)、リスト読み込み、ワーカー並列、進捗、oto プレビュー、ZIP | core `batch.rs` `oto.rs` `lists.rs` `zip.rs` / web `export-view.ts` `batch-runner.ts` `batch-worker.ts` |
+| ⑤ バッチ・oto.ini・ZIP | 完成。**単独音 / 連続音(VCV)/ CVVC / ハイブリッド** の 4 形式。ハイブリッドはくろ州式(あ・は・ら・ざ・じゃ行だけ連続音、他は CVVC)で、内蔵リストはその 76 行版が既定(連続音 145 行版も `lists::kurosu8_list` に残る)。リスト読み込み、ワーカー並列、進捗、oto プレビュー、ZIP | core `batch.rs` `oto.rs` `lists.rs` `zip.rs` / web `export-view.ts` `batch-runner.ts` `batch-worker.ts` |
 | 鼻音・「ん」「ン」 | 完成(鼻腔 19 区間、TDS の分岐、n/m/ŋ/N の自動判定) | core `tube.rs` `tds.rs` `mora.rs` |
 | 梨状窩・副鼻腔 | **実装済み(#37、2026-12 マージ)**。下咽頭に梨状窩 5 区間、鼻腔に副鼻腔 4 つ(ヘルムホルツ共鳴器)。音が変わる(母音のファイルで 4〜5.5 kHz がおよそ -7.5 dB)。オーナーは聴いて「改善している」と評価 | core `tube.rs` `tds.rs` |
 | 日本語の記法 | 休符 `_`、小書き母音(てぃ つぁ ふぁ うぃ きぇ…)、ヴ行、ん、ー、拗音、**語尾の ASCII 子音と息 `R`**(#49。`…かんk` `…あR`。行末か休符の直前だけ。記号: sh ch ts ng hy / ky gy ny my ry by py / k g t d p b s z j f r h n m y w v N R)。**促音「っ」は未対応**(Issue #25) | core `kana.rs` |

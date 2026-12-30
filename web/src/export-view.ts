@@ -12,6 +12,7 @@ const STYLES: { id: Style; label: string; example: string; hint: string }[] = [
   { id: "single", label: "単独音", example: "か", hint: "かな 1 つにつき 1 つの音。先頭から切り出す一番素朴な形式" },
   { id: "vcv", label: "連続音", example: "あ か", hint: "前の母音を含む音(あ か、ん ま)と、語頭の音(- か)" },
   { id: "cvvc", label: "CVVC", example: "か + a k", hint: "子音+母音(か)と、母音から子音への音(a k)の 2 種類" },
+  { id: "hybrid", label: "ハイブリッド", example: "あ か + a k", hint: "あ・は・ら・ざ・じゃ行は連続音、他はCVVC(くろ州式)。促音はVCを伸ばして作る" },
 ];
 const SPEEDS: { id: string; label: string; example: string; stride: number }[] = [
   { id: "std", label: "標準", example: "ほぼ同じ精度で速い", stride: 2 },
@@ -28,7 +29,7 @@ export function createExportView(): View {
   const el = document.getElementById("view-export")!;
   const $ = (id: string) => document.getElementById(id)!;
   const cores = Math.max(2, Math.min(16, navigator.hardwareConcurrency || 4));
-  const defaults = () => ({ style: "vcv" as Style, f0: 120, hold: 0.4, speed: "std", workers: Math.max(1, Math.min(6, cores - 1)), name: "VT2UMora" });
+  const defaults = () => ({ style: "hybrid" as Style, f0: 120, hold: 0.4, speed: "std", workers: Math.max(1, Math.min(6, cores - 1)), name: "VT2UMora" });
   let st = defaults();
   let running: AbortController | null = null;
   let zipUrl: string | null = null;

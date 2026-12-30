@@ -113,7 +113,8 @@ fn parse_style(style: &str) -> Result<OtoStyle, JsError> {
         "single" => Ok(OtoStyle::Single),
         "vcv" => Ok(OtoStyle::Vcv),
         "cvvc" => Ok(OtoStyle::Cvvc),
-        s => Err(JsError::new(&format!("unknown style {s} (single, vcv or cvvc)"))),
+        "hybrid" => Ok(OtoStyle::Hybrid),
+        s => Err(JsError::new(&format!("unknown style {s} (single, vcv, cvvc or hybrid)"))),
     }
 }
 
@@ -131,16 +132,17 @@ pub fn reference_geometry(speaker_xml: &str) -> Result<Vec<f64>, JsError> {
 /// The built-in recording list (Kurosu 8-mora structure, 145 lines).
 #[wasm_bindgen]
 pub fn builtin_list() -> String {
-    vt2umora_core::lists::kurosu8_list()
+    vt2umora_core::lists::kurosu_hybrid_list()
 }
 
-/// Suggests `"single"`, `"vcv"` or `"cvvc"` from a recording list's structure.
+/// Suggests `"single"`, `"vcv"`, `"cvvc"` or `"hybrid"` from a recording list's structure.
 #[wasm_bindgen]
 pub fn suggest_list_style(text: &str) -> String {
     match batch::suggest_style(text) {
         OtoStyle::Single => "single",
         OtoStyle::Vcv => "vcv",
         OtoStyle::Cvvc => "cvvc",
+        OtoStyle::Hybrid => "hybrid",
     }.to_string()
 }
 
@@ -202,7 +204,7 @@ impl BatchConfig {
     pub fn set_noise_seed(&mut self, v: u32) { self.inner.noise_seed = v as u64; }
     #[wasm_bindgen(getter)]
     pub fn style(&self) -> String {
-        match self.style { OtoStyle::Single => "single", OtoStyle::Vcv => "vcv", OtoStyle::Cvvc => "cvvc" }.to_string()
+        match self.style { OtoStyle::Single => "single", OtoStyle::Vcv => "vcv", OtoStyle::Cvvc => "cvvc", OtoStyle::Hybrid => "hybrid" }.to_string()
     }
 }
 

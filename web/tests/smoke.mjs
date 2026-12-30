@@ -40,7 +40,7 @@ try {
   // coi-serviceworker may reload the page once; wait for the app itself.
   await page.waitForFunction(() => document.getElementById("title")?.textContent === "音源の書き出し", null, { timeout: 60000 });
   const info = await page.textContent("#e-list-info");
-  if (!/145 行/.test(info ?? "")) fail(`built-in list not read: "${info}"`);
+  if (!/76 行/.test(info ?? "")) fail(`built-in list not read: "${info}"`);
 
   for (const [view, title] of [["voice", "声質エディタ"], ["geometry", "骨格エディタ"], ["consonant", "子音音素エディタ"], ["scrub", "スクラブ・プレビュー"], ["export", "音源の書き出し"]]) {
     await page.click(`.nav-item[data-view="${view}"]`);

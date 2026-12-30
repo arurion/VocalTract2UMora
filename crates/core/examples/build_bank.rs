@@ -15,7 +15,7 @@ fn main() {
         eprintln!("usage: build_bank <single|vcv|cvvc> <list.txt|builtin> <out.zip> [max_lines]");
         std::process::exit(2);
     }
-    let style = match args[1].as_str() { "single" => OtoStyle::Single, "vcv" => OtoStyle::Vcv, "cvvc" => OtoStyle::Cvvc, s => { eprintln!("unknown style {s}"); std::process::exit(2) } };
+    let style = match args[1].as_str() { "single" => OtoStyle::Single, "vcv" => OtoStyle::Vcv, "cvvc" => OtoStyle::Cvvc, "hybrid" => OtoStyle::Hybrid, s => { eprintln!("unknown style {s}"); std::process::exit(2) } };
     let mut text = if args[2] == "builtin" { vt2umora_core::lists::kurosu8_list() } else { std::fs::read_to_string(&args[2]).expect("cannot read the list") };
     if let Some(n) = args.get(4).and_then(|s| s.parse::<usize>().ok()) {
         text = text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).take(n).collect::<Vec<_>>().join("\n");
