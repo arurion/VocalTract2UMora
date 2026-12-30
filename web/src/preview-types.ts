@@ -34,7 +34,7 @@ export interface PreviewData {
   closureArea: number;
 }
 
-export interface PreviewRequest { type: "run"; text: string; f0Hz: number; speaker: string; consonants: string; speakerGeometry: [number, number, number] | null }
+export interface PreviewRequest { type: "run"; text: string; f0Hz: number; speaker: string; consonants: string; speakerGeometry: [number, number, number] | null; voice: [number, number, number, number, number] }
 export type PreviewReply =
   | { type: "ready" }
   | { type: "done"; data: PreviewData }

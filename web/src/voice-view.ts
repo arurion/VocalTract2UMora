@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { lf_shape_from_rd, lf_preview } from "./wasm-pkg/vt2umora_wasm.js";
-import { buildSlider, fmtPitch, group, type Slider, type Spec, type View } from "./controls";
+import { buildSlider, fmtPitch, group, segmented, type Slider, type Spec, type View } from "./controls";
+import { currentVoice, defaultVoice, setVoice, type VoiceDesign } from "./voice-store";
 import { drawSpectrum, drawWave } from "./plots";
 
 const SAMPLE_RATE = 48000;
@@ -12,7 +13,7 @@ interface Row extends Spec { key: Key }
 interface Group { title: string; hint?: () => string; rows: Row[] }
 
 const GROUPS: Group[] = [
-  { title: "声質", rows: [
+  { title: "LF声門波（参考プレビュー）", rows: [
     { key: "rd", name: "Rd", sub: "小さいほど張りのある声、大きいほど柔らかい声", min: 0.3, max: 2.7, step: 0.01, digits: 2 },
   ] },
   { title: "声門波の形", hint: () => (followsRd() ? "Rd に連動中" : "手動で調整中"), rows: [
@@ -52,12 +53,56 @@ function applyRd() {
   state.ra = ra; state.rk = rk; state.rg = rg;
 }
 
+type VoiceKey = keyof VoiceDesign;
+const VOICE_ROWS: (Spec & { key: VoiceKey })[] = [
+  { key: "phonation", name: "発声", sub: "左ほど張りのある声（pressed）、右ほど息の多い柔らかい声（breathy）", min: -1, max: 1, step: 0.01, digits: 2 },
+  { key: "aspirationDb", name: "息漏れ", sub: "声に混ざる息のノイズの強さ", min: -40, max: 0, step: 1, digits: 0, unit: "dB" },
+  { key: "flutter", name: "揺らぎ", sub: "声帯振動のゆらぎ（大きいほど不安定で人間らしく／荒く）", min: 0, max: 100, step: 1, digits: 0, unit: "%" },
+  { key: "doublePulsing", name: "かすれ", sub: "1周期おきに弱くなる二重パルス（がらがら・きしみ）", min: 0, max: 1, step: 0.01, digits: 2 },
+  { key: "pulseSkewness", name: "パルスの歪み", sub: "声門パルスの左右の偏り", min: -0.5, max: 0.5, step: 0.01, digits: 2 },
+];
+const PRESETS: { id: string; label: string; example: string; voice: VoiceDesign }[] = [
+  { id: "pressed", label: "張りのある声", example: "pressed・息少なめ", voice: { phonation: -0.8, aspirationDb: -25, flutter: 15, doublePulsing: 0.02, pulseSkewness: 0 } },
+  { id: "modal", label: "標準", example: "modal（既定）", voice: defaultVoice() },
+  { id: "breathy", label: "息の多い声", example: "breathy・息漏れ強め", voice: { phonation: 0.8, aspirationDb: -3, flutter: 35, doublePulsing: 0.05, pulseSkewness: 0 } },
+  { id: "rough", label: "かすれた声", example: "揺らぎと二重パルス", voice: { phonation: 0.2, aspirationDb: -12, flutter: 80, doublePulsing: 0.45, pulseSkewness: 0.1 } },
+];
+
 export function createVoiceView(onChange: () => void): View {
   const el = document.getElementById("view-voice")!;
   const $ = (id: string) => document.getElementById(id)!;
   state = defaults();
 
   const host = $("controls");
+
+  // The designed voice: this is what the scrub preview and the voicebank export synthesise.
+  let voice = currentVoice();
+  let presetId = PRESETS.find((p) => JSON.stringify(p.voice) === JSON.stringify(voice))?.id ?? "custom";
+  const voiceSliders = new Map<VoiceKey, Slider>();
+  const syncVoice = () => VOICE_ROWS.forEach((r) => voiceSliders.get(r.key)!.set(voice[r.key]));
+  const applyVoice = () => { setVoice(voice); syncVoice(); };
+  const vg = group("作る声（合成・書き出しに反映）");
+  vg.hint.textContent = "スクラブで聴けます";
+  const presetSeg = segmented(
+    PRESETS.map((p) => ({ id: p.id, label: p.label, example: p.example })),
+    () => presetId,
+    (id) => { presetId = id; voice = { ...PRESETS.find((p) => p.id === id)!.voice }; applyVoice(); onChange(); },
+    "声のプリセット",
+  );
+  vg.sec.appendChild(presetSeg.wrap);
+  for (const r of VOICE_ROWS) {
+    const slider = buildSlider(r, voice[r.key], (v) => {
+      voice = { ...voice, [r.key]: v };
+      presetId = "custom";
+      presetSeg.paint();
+      applyVoice();
+      onChange();
+    });
+    voiceSliders.set(r.key, slider);
+    vg.sec.appendChild(slider.row);
+  }
+  host.appendChild(vg.sec);
+
   for (const g of GROUPS) {
     const { sec, hint } = group(g.title);
     if (g.hint) { const h = g.hint; hints.push(() => { hint.textContent = h(); }); }
@@ -103,7 +148,10 @@ export function createVoiceView(onChange: () => void): View {
   };
 
   return {
-    id: "voice", title: "声質エディタ", subtitle: "声帯が作る音源(LF声門波)を整える", el, render,
-    reset() { state = defaults(); syncAll(); },
+    id: "voice", title: "声質エディタ", subtitle: "作る声を決める（下のLF波形は参考プレビュー）", el, render,
+    reset() {
+      state = defaults(); syncAll();
+      voice = defaultVoice(); presetId = "modal"; presetSeg.paint(); applyVoice();
+    },
   };
 }

@@ -13,7 +13,7 @@
 //! which adds hand-made per-context overrides.
 
 use crate::consonant::{ConsonantEditor, Params};
-use crate::glottis::Control;
+use crate::glottis::{Control, VoiceDesign};
 use crate::speaker::{Speaker, NUM_PARAMS};
 use crate::vocal_tract::pi::*;
 
@@ -260,15 +260,44 @@ impl GestureScore {
     }
 
     /// Targets of the glottis control parameters (order: `GLOTTIS_PARAM_NAMES`).
-    pub fn calc_glottis_targets(&self, sp: &Speaker) -> Vec<Vec<Target>> {
+    ///
+    /// The `modal` gestures are recoloured by `voice` (see `VoiceDesign`): the fold-edge
+    /// displacements and chink area interpolate between the speaker's pressed/modal/breathy
+    /// shapes, and aspiration/flutter/double-pulsing/skewness are replaced. Voiced consonant
+    /// gestures keep their own displacements but share the replaced colour values, so a breathy
+    /// or rough voice does not snap back to modal inside a voiced consonant.
+    pub fn calc_glottis_targets(&self, sp: &Speaker, voice: &VoiceDesign) -> Vec<Vec<Target>> {
         let neutral = Control::default();
         let neutral_values = [neutral.f0, neutral.pressure, neutral.lower_end_x, neutral.upper_end_x, neutral.chink_area,
             neutral.phase_lag, neutral.relative_amplitude, neutral.double_pulsing, neutral.pulse_skewness, neutral.flutter, neutral.aspiration_db];
         let mut targets: Vec<Vec<Target>> = vec![vec![]; GLOTTIS_PARAM_NAMES.len()];
+        let voice = voice.clamped();
+        // Indices into GLOTTIS_PARAM_NAMES: XB, XT, CA interpolate; DP, PS, FL, AS are replaced.
+        let shape_value = |name: &str, k: usize| {
+            sp.glottis_shape(name).and_then(|s| s.get(GLOTTIS_PARAM_NAMES[k])).unwrap_or(neutral_values[k])
+        };
         for g in &self.sequences[gt::GLOTTAL_SHAPE] {
             let shape = sp.glottis_shape(&g.s_val);
             for k in 2..GLOTTIS_PARAM_NAMES.len() {
-                let value = shape.and_then(|s| s.get(GLOTTIS_PARAM_NAMES[k])).unwrap_or(neutral_values[k]);
+                let mut value = shape.and_then(|s| s.get(GLOTTIS_PARAM_NAMES[k])).unwrap_or(neutral_values[k]);
+                if g.s_val == "modal" && matches!(k, 2 | 3 | 4) {
+                    let (pressed, modal, breathy) =
+                        (shape_value("pressed", k), shape_value("modal", k), shape_value("breathy", k));
+                    value = if voice.phonation < 0.0 {
+                        modal + voice.phonation * (modal - pressed)
+                    } else {
+                        modal + voice.phonation * (breathy - modal)
+                    };
+                }
+                if g.s_val == "modal" || g.s_val.starts_with("voiced-") {
+                    value = match k {
+                        7 => voice.double_pulsing,
+                        8 => voice.pulse_skewness,
+                        9 => voice.flutter,
+                        10 => voice.aspiration_db,
+                        _ => value,
+                    };
+                }
                 targets[k].push(Target { duration: g.duration_s, value, tau_s: g.tau_s, slope: 0.0 });
             }
         }
@@ -282,7 +311,7 @@ impl GestureScore {
     }
 
     /// Sampled parameter curves of the whole score.
-    pub fn calc_curves(&self, sp: &Speaker, editor: &ConsonantEditor) -> Curves {
+    pub fn calc_curves(&self, sp: &Speaker, editor: &ConsonantEditor, voice: &VoiceDesign) -> Curves {
         let final_index = (((self.duration_s() + 0.010) * CURVE_SAMPLING_RATE as f64) as usize).min(MAX_CURVE_SAMPLES - 1);
         let neutral = Control::default();
         let neutral_glottis = [f0_st(neutral.f0), neutral.pressure, neutral.lower_end_x, neutral.upper_end_x, neutral.chink_area,
@@ -292,7 +321,7 @@ impl GestureScore {
         let tract = (0..NUM_PARAMS).map(|i| {
             if tt[i].is_empty() { vec![tract_neutral[i]; final_index + 1] } else { calc_param_curve(&tt[i], final_index) }
         }).collect();
-        let gt_ = self.calc_glottis_targets(sp);
+        let gt_ = self.calc_glottis_targets(sp, voice);
         let glottis = (0..GLOTTIS_PARAM_NAMES.len()).map(|i| {
             let mut c = if gt_[i].is_empty() { vec![neutral_glottis[i]; final_index + 1] } else { calc_param_curve(&gt_[i], final_index) };
             if i == 0 { for v in c.iter_mut() { *v = f0_hz(*v); } }
@@ -363,7 +392,7 @@ mod tests {
     fn parameter_curves_match_the_original() {
         let sp = Speaker::from_xml(JD3).unwrap();
         let editor = ConsonantEditor::from_speaker(&sp).unwrap();
-        let curves = test_score().calc_curves(&sp, &editor);
+        let curves = test_score().calc_curves(&sp, &editor, &VoiceDesign::default());
         let mut worst: f64 = 0.0;
         let mut rows = 0;
         for line in SCORE.lines() {

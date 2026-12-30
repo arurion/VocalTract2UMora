@@ -199,6 +199,11 @@ impl BatchConfig {
         self.inner.speaker_geometry = Some(vt2umora_core::geometry::SpeakerGeometry { tract_length_cm: length_cm, oral_ratio, nasal_volume_scale }.clamped());
     }
     pub fn clear_speaker_geometry(&mut self) { self.inner.speaker_geometry = None; }
+    /// The designed voice: phonation (-1 pressed .. +1 breathy), aspiration (dB), flutter (%),
+    /// double pulsing (0..1) and pulse skewness (-0.5..0.5). Defaults are the modal voice.
+    pub fn set_voice(&mut self, phonation: f64, aspiration_db: f64, flutter: f64, double_pulsing: f64, pulse_skewness: f64) {
+        self.inner.voice = vt2umora_core::glottis::VoiceDesign { phonation, aspiration_db, flutter, double_pulsing, pulse_skewness }.clamped();
+    }
     pub fn set_noise_seed(&mut self, v: u32) { self.inner.noise_seed = v as u64; }
     #[wasm_bindgen(getter)]
     pub fn style(&self) -> String {

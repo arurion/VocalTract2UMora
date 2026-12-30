@@ -6,6 +6,7 @@ import { runBatch, type Job, type Outcome } from "./batch-runner";
 import { consonantState } from "./consonant-store";
 import { currentSpeakerXml } from "./speaker-store";
 import { speakerGeometryForSynth } from "./geometry-store";
+import { voiceForSynth } from "./voice-store";
 import type { RenderSettings, Style } from "./batch-types";
 
 const STYLES: { id: Style; label: string; example: string; hint: string }[] = [
@@ -175,7 +176,7 @@ export function createExportView(): View {
     if (!jobs.length) { say("読める行がありません。リストを確認してください。", true); return; }
     const settings: RenderSettings = {
       style: st.style, f0Hz: st.f0, vowelHoldS: st.hold,
-      geometryStride: SPEEDS.find((s) => s.id === st.speed)!.stride, sampleRate: 44100, seed: 1, speakerGeometry: speakerGeometryForSynth(),
+      geometryStride: SPEEDS.find((s) => s.id === st.speed)!.stride, sampleRate: 44100, seed: 1, speakerGeometry: speakerGeometryForSynth(), voice: voiceForSynth(),
     };
     running = new AbortController();
     setRunning(true); say(""); dl.disabled = true; $("e-oto").hidden = true;
