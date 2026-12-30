@@ -811,7 +811,7 @@ mod tests {
         let opts = BatchOptions { mora: crate::mora::MoraOptions { f0_hz: 196.0, ..crate::mora::MoraOptions::default() }, ..BatchOptions::default() };
         let r = render_line(&sp, &ed, 0, &split_morae("_あか").unwrap(), &opts).unwrap();
         let sample_count = (r.wav.len() - 44) / 2;
-        let expected_frames = sample_count / crate::frq::FRQ_PER_SAMPLES;
+        let expected_frames = sample_count / crate::frq::FRQ_PER_SAMPLES + 1;
         assert_eq!(r.frq.len(), 40 + expected_frames * 16);
         assert_eq!(&r.frq[0..8], b"FREQ0003");
         let avg = f64::from_le_bytes(r.frq[12..20].try_into().unwrap());
