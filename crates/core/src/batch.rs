@@ -27,6 +27,24 @@ pub enum OtoStyle {
     /// CVVC: the bare kana as CV (か) and VC units (`a k`, `a ng`, `i sh`, `a n` ...) from the
     /// previous vowel into the consonant.
     Cvvc,
+    /// Hybrid (Kurosu-style CVVC with continuous sections): rows whose consonant is absent,
+    /// very short, or realised in several ways (vowels, h, r, z, j) get VCV entries, every
+    /// other mora gets CVVC entries. The VC joint of a CVVC mora can be stretched in UTAU
+    /// (that is how a sokuon is made), while the continuous rows stay smooth.
+    Hybrid,
+}
+
+/// The style one mora is actually written in. Only `Hybrid` varies per mora.
+fn effective_style(style: OtoStyle, consonant: &str) -> OtoStyle {
+    match style {
+        OtoStyle::Hybrid => match consonant {
+            // No consonant, the h row (glottal/palatal/bilabial by vowel), the short r, and
+            // z/j (affricate after silence or a nasal, fricative elsewhere).
+            "" | "h" | "hy" | "f" | "r" | "z" | "j" => OtoStyle::Vcv,
+            _ => OtoStyle::Cvvc,
+        },
+        s => s,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -57,8 +75,9 @@ pub struct ListLine {
     pub morae: Result<Vec<Mora>, String>,
 }
 
-/// Suggests a voicebank style (`Single`, `Vcv`, `Cvvc`) from a recording list's structure.
+/// Suggests a voicebank style from a recording list's structure.
 pub fn suggest_style(text: &str) -> OtoStyle {
+    let mut header_hybrid = false;
     let mut header_cvvc = false;
     let mut header_vcv = false;
     let mut header_single = false;
@@ -70,7 +89,8 @@ pub fn suggest_style(text: &str) -> OtoStyle {
         if t.is_empty() { continue; }
         if let Some(comment) = t.strip_prefix('#') {
             let low = comment.to_ascii_lowercase();
-            if low.contains("cvvc") { header_cvvc = true; }
+            if low.contains("hybrid") || comment.contains("ハイブリッド") || comment.contains("連CVVC") { header_hybrid = true; }
+            else if low.contains("cvvc") { header_cvvc = true; }
             else if low.contains("vcv") || comment.contains("連続音") { header_vcv = true; }
             else if low.contains("single") || comment.contains("単独音") { header_single = true; }
             continue;
@@ -85,6 +105,7 @@ pub fn suggest_style(text: &str) -> OtoStyle {
             if count <= 1 { single_mora_lines += 1; }
         }
     }
+    if header_hybrid { return OtoStyle::Hybrid; }
     if has_ascii_coda || header_cvvc { return OtoStyle::Cvvc; }
     if valid_lines > 0 && single_mora_lines * 5 >= valid_lines * 4 { return OtoStyle::Single; }
     if valid_lines == 0 && header_single { return OtoStyle::Single; }
@@ -197,7 +218,7 @@ pub fn render_line(sp: &Speaker, editor: &ConsonantEditor, index: usize, morae: 
         // A VC / VCV segment starts no earlier than the steady part of the previous sound.
         let floor = prev.map(|j| if items[j].moraic { slots[j].start + 0.05 } else { slots[j].consonant_end + 0.03 }).unwrap_or(0.0);
         if m.coda {
-            if !head && ((spec.symbol == "R" && matches!(opts.style, OtoStyle::Vcv | OtoStyle::Cvvc)) || opts.style == OtoStyle::Cvvc) {
+            if !head && ((spec.symbol == "R" && opts.style != OtoStyle::Single) || matches!(opts.style, OtoStyle::Cvvc | OtoStyle::Hybrid)) {
                 let closing = matches!(spec.manner, Manner::Plosive | Manner::Affricate | Manner::Tap | Manner::Nasal);
                 let ev = detect_moraic_nasal(&r, slot.start, slot.end, closing);
                 let vc = OtoEvents { release_s: Some(slot.end - 0.01), ..ev };
@@ -212,10 +233,11 @@ pub fn render_line(sp: &Speaker, editor: &ConsonantEditor, index: usize, morae: 
             let ev = detect_moraic_nasal(&r, slot.start, slot.end, closing);
             let steady_ms = (slot.end - ev.vowel_onset_s) * 1000.0 - 10.0;
             let nasal = if closing { "ん" } else { "ン" };
-            match opts.style {
+            match effective_style(opts.style, "N") {
                 OtoStyle::Single => entries.push(compute_oto_steady(&ev, total, steady_ms).to_entry(&name, nasal)),
                 OtoStyle::Vcv if head => entries.push(compute_oto_steady(&ev, total, steady_ms).to_entry(&name, &format!("- {nasal}"))),
                 OtoStyle::Vcv => entries.push(compute_oto_vcv(&ev, total, steady_ms, floor).to_entry(&name, &format!("{} {nasal}", ctx.kana()))),
+                OtoStyle::Hybrid => unreachable!("effective_style resolves Hybrid"),
                 OtoStyle::Cvvc => {
                     if head {
                         entries.push(compute_oto_steady(&ev, total, steady_ms).to_entry(&name, &format!("- {nasal}")));
@@ -236,10 +258,11 @@ pub fn render_line(sp: &Speaker, editor: &ConsonantEditor, index: usize, morae: 
         n += 1.0;
         if m.kana == "ー" { continue; }
         let kana = m.kana.as_str();
-        match opts.style {
+        match effective_style(opts.style, spec.symbol) {
             OtoStyle::Single => entries.push(compute_oto(&ev, total).to_entry(&name, kana)),
             OtoStyle::Vcv if head => entries.push(compute_oto(&ev, total).to_entry(&name, &format!("- {kana}"))),
             OtoStyle::Vcv => entries.push(compute_oto_vcv(&ev, total, STEADY_VOWEL_MS, floor).to_entry(&name, &format!("{} {kana}", ctx.kana()))),
+            OtoStyle::Hybrid => unreachable!("effective_style resolves Hybrid"),
             OtoStyle::Cvvc => {
                 if head {
                     entries.push(compute_oto(&ev, total).to_entry(&name, &format!("- {kana}")));
@@ -741,6 +764,31 @@ mod tests {
         assert_eq!(suggest_style("# 単独音\n"), OtoStyle::Single);
         assert_eq!(suggest_style("あ\nい\n_あかさ\n"), OtoStyle::Vcv);
         assert_eq!(suggest_style("_あ\n_い\n_う\n_え\n_お\n"), OtoStyle::Single);
+    }
+
+    #[test]
+    fn hybrid_writes_continuous_rows_as_vcv_and_the_rest_as_cvvc() {
+        let sp = Speaker::from_xml(JD3).unwrap();
+        let ed = ConsonantEditor::from_speaker(&sp).unwrap();
+        let o = BatchOptions { style: OtoStyle::Hybrid, ..BatchOptions::default() };
+        // か is CVVC (bare CV + VC joint), は and ら are continuous, ん is CVVC.
+        let r = render_line(&sp, &ed, 0, &split_morae("_あかはらんか").unwrap(), &o).unwrap();
+        let aliases: Vec<&str> = r.entries.iter().map(|e| e.alias.as_str()).collect();
+        assert_eq!(aliases, ["- あ", "か", "a k", "あ は", "あ ら", "ん", "a ng", "か", "n k"], "{aliases:?}");
+        // The built-in hybrid list: 76 lines, suggested as hybrid, and every row covered.
+        let list = crate::lists::kurosu_hybrid_list();
+        assert_eq!(suggest_style(&list), OtoStyle::Hybrid);
+        let lines = parse_list(&list);
+        assert_eq!(lines.len(), 76);
+        let mut kana_seen = std::collections::HashSet::new();
+        for l in &lines {
+            for m in l.morae.as_ref().unwrap_or_else(|e| panic!("{}: {e}", l.text)) {
+                kana_seen.insert(m.kana.clone());
+            }
+        }
+        for kana in ["あ", "か", "し", "ちゃ", "つぁ", "ふぇ", "ゔぉ", "いぇ", "うぃ", "ぴょ", "てぃ", "じゃ", "りゃ"] {
+            assert!(kana_seen.contains(kana), "missing {kana}");
+        }
     }
 
     #[test]

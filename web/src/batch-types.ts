@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Messages between the batch runner (main thread) and its workers.
 
-export type Style = "single" | "vcv" | "cvvc";
+export type Style = "single" | "vcv" | "cvvc" | "hybrid";
 
 export interface RenderSettings {
   style: Style;

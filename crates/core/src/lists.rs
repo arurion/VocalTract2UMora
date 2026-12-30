@@ -57,3 +57,32 @@ pub fn kurosu8_list() -> String {
     }
     out
 }
+
+/// Rows written as continuous (VCV) sections in the hybrid list: no consonant, the h row,
+/// the r rows and the z/j rows (see `OtoStyle::Hybrid`).
+const CONTINUOUS_ROWS: [&str; 6] = ["?", "h", "r", "z", "R", "J"];
+
+/// The hybrid list: continuous sections as in `kurosu8_list`, every other row as the two
+/// 8-mora CVVC lines of the published rule (`_Cu_Ce_Co_CaCi` and `_CiCaCuCeCoCaNCa`).
+/// 6 rows x 5 lines + 23 rows x 2 lines = 76 lines.
+pub fn kurosu_hybrid_list() -> String {
+    let mut out = String::from("# ハイブリッド（あ・は・ら・ざ・じゃ連続音、他はCVVC）\n");
+    for (name, kana) in ROWS {
+        out.push_str(&format!("# {name}\n"));
+        if CONTINUOUS_ROWS.contains(&name) {
+            for shift in 0..5 {
+                out.push('_');
+                for p in PATTERN {
+                    match p { None => out.push('ん'), Some(v) => out.push_str(kana[(v + shift) % 5]) }
+                }
+                out.push('\n');
+            }
+        } else {
+            // _Cu_Ce_Co_CaCi
+            out.push_str(&format!("_{}_{}_{}_{}{}\n", kana[2], kana[3], kana[4], kana[0], kana[1]));
+            // _CiCaCuCeCoCaNCa
+            out.push_str(&format!("_{}{}{}{}{}{}ん{}\n", kana[1], kana[0], kana[2], kana[3], kana[4], kana[0], kana[0]));
+        }
+    }
+    out
+}
