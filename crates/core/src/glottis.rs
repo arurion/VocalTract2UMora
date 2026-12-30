@@ -130,6 +130,44 @@ impl Static {
     }
 }
 
+/// The voice the user designs: how the modal phonation of a score is coloured.
+///
+/// `phonation` interpolates the fold-edge displacements and the chink area between the speaker
+/// file's `pressed` (-1), `modal` (0) and `breathy` (+1) glottis shapes. The other fields
+/// replace the corresponding modal control values outright. The default is exactly the modal
+/// shape of the bundled speaker, so a default voice renders byte-identically to before this
+/// existed. Voiceless gestures (open glottis for voiceless consonants) are not recoloured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VoiceDesign {
+    /// -1 = pressed, 0 = modal, +1 = breathy.
+    pub phonation: f64,
+    /// Aspiration noise strength (dB), -40..0.
+    pub aspiration_db: f64,
+    /// Flutter (%), 0..100: slow random-looking f0/amplitude wobble of the folds.
+    pub flutter: f64,
+    /// Diplophonia 0..1: every second pulse is reduced (rough / creaky colour).
+    pub double_pulsing: f64,
+    /// Pulse skewness -0.5..0.5.
+    pub pulse_skewness: f64,
+}
+
+impl Default for VoiceDesign {
+    fn default() -> Self {
+        VoiceDesign { phonation: 0.0, aspiration_db: -10.0, flutter: 25.0, double_pulsing: 0.05, pulse_skewness: 0.0 }
+    }
+}
+
+impl VoiceDesign {
+    pub fn clamped(mut self) -> Self {
+        self.phonation = self.phonation.clamp(-1.0, 1.0);
+        self.aspiration_db = self.aspiration_db.clamp(-40.0, 0.0);
+        self.flutter = self.flutter.clamp(0.0, 100.0);
+        self.double_pulsing = self.double_pulsing.clamp(0.0, 1.0);
+        self.pulse_skewness = self.pulse_skewness.clamp(-0.5, 0.5);
+        self
+    }
+}
+
 /// Values derived from the parameters and the current phase.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Derived {

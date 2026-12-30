@@ -48,6 +48,14 @@ try {
     if (got !== title) fail(`view ${view}: title "${got}", expected "${title}"`);
   }
 
+  // Voice editor: a preset must move the designed-voice sliders (and persist for the export).
+  await page.click('.nav-item[data-view="voice"]');
+  await page.click('#controls .seg button >> text=息の多い声');
+  const phonation = await page.evaluate(() => document.querySelectorAll("#controls input[type=range]")[0].value);
+  if (phonation !== "0.8") fail(`voice editor: breathy preset left phonation at "${phonation}"`);
+  const savedVoice = await page.evaluate(() => localStorage.getItem("vt2umora.voice.v1") ?? "");
+  if (!savedVoice.includes('"phonation":0.8')) fail(`voice editor: voice not saved: "${savedVoice}"`);
+
   // Consonant editor: moving a number must create an override that the status line reports.
   await page.click('.nav-item[data-view="consonant"]');
   if ((await page.locator(".pick").count()) !== 13) fail("consonant editor: expected 13 consonants");

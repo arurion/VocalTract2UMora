@@ -9,7 +9,7 @@
 use crate::consonant::ConsonantEditor;
 use crate::geom::*;
 use crate::gesture::{Curves, GestureScore};
-use crate::glottis::Control;
+use crate::glottis::{Control, VoiceDesign};
 use crate::speaker::Speaker;
 use crate::synth::Synthesizer;
 use crate::tube::*;
@@ -28,11 +28,13 @@ pub struct RenderOptions {
     pub geometry_stride: usize,
     /// Speaker geometry of the acoustic tube (`None`: the speaker file's own).
     pub speaker_geometry: Option<crate::geometry::SpeakerGeometry>,
+    /// The designed voice colouring the modal phonation.
+    pub voice: VoiceDesign,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
-        RenderOptions { sample_rate: 44100.0, noise_seed: 1, trace_every: 44, record_geometry: false, geometry_stride: 1, speaker_geometry: None }
+        RenderOptions { sample_rate: 44100.0, noise_seed: 1, trace_every: 44, record_geometry: false, geometry_stride: 1, speaker_geometry: None, voice: VoiceDesign::default() }
     }
 }
 
@@ -142,7 +144,7 @@ const REUSE_TOLERANCE: f64 = 1e-6;
 
 pub fn render_score(sp: &Speaker, editor: &ConsonantEditor, score: &GestureScore, opts: &RenderOptions) -> Rendered {
     let fs = opts.sample_rate;
-    let curves: Curves = score.calc_curves(sp, editor);
+    let curves: Curves = score.calc_curves(sp, editor, &opts.voice);
     let n_curve = curves.num_samples();
     let total = (score.duration_s() * fs) as usize;
 

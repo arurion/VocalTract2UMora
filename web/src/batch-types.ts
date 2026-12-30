@@ -13,6 +13,8 @@ export interface RenderSettings {
   seed: number;
   /** Speaker geometry for the acoustic tube: length (cm), oral share, nasal scale; null: the speaker file's own. */
   speakerGeometry: [number, number, number] | null;
+  /** Designed voice: phonation, aspiration dB, flutter %, double pulsing, pulse skewness. */
+  voice: [number, number, number, number, number];
 }
 
 export type ToWorker =

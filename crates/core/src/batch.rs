@@ -9,6 +9,7 @@
 //! morae gives a long continuous recording with one oto entry per mora.
 
 use crate::consonant::ConsonantEditor;
+use crate::glottis::VoiceDesign;
 use crate::kana::{romaji, split_morae, to_shift_jis, Mora};
 use crate::mora::{build_sequence, consonant_table, moraic_nasal_symbol, Manner, MoraItem, MoraOptions, MoraTiming};
 use crate::oto::{compute_oto, compute_oto_steady, compute_oto_vc, compute_oto_vcv, detect_events, detect_moraic_nasal, OtoEntry, OtoEvents, STEADY_VOWEL_MS};
@@ -41,11 +42,13 @@ pub struct BatchOptions {
     pub geometry_stride: usize,
     /// Speaker geometry of the acoustic tube (`None`: the speaker file's own).
     pub speaker_geometry: Option<crate::geometry::SpeakerGeometry>,
+    /// The designed voice colouring the modal phonation.
+    pub voice: VoiceDesign,
 }
 
 impl Default for BatchOptions {
     fn default() -> Self {
-        BatchOptions { style: OtoStyle::Single, mora: MoraOptions::default(), sample_rate: 44100.0, target_vowel_rms: 0.10, noise_seed: 1, geometry_stride: 2, speaker_geometry: None }
+        BatchOptions { style: OtoStyle::Single, mora: MoraOptions::default(), sample_rate: 44100.0, target_vowel_rms: 0.10, noise_seed: 1, geometry_stride: 2, speaker_geometry: None, voice: VoiceDesign::default() }
     }
 }
 
@@ -172,7 +175,7 @@ pub struct Preview {
 pub fn render_preview(sp: &Speaker, editor: &ConsonantEditor, morae: &[Mora], opts: &BatchOptions) -> Result<Preview, String> {
     let items = build_items(morae)?;
     let (score, slots, _total) = build_sequence(&items, &opts.mora);
-    let ropts = RenderOptions { sample_rate: opts.sample_rate, noise_seed: opts.noise_seed, record_geometry: true, geometry_stride: 1, speaker_geometry: opts.speaker_geometry, ..RenderOptions::default() };
+    let ropts = RenderOptions { sample_rate: opts.sample_rate, noise_seed: opts.noise_seed, record_geometry: true, geometry_stride: 1, speaker_geometry: opts.speaker_geometry, voice: opts.voice, ..RenderOptions::default() };
     let rendered = render_score(sp, editor, &score, &ropts);
     Ok(Preview { rendered, slots, items })
 }
@@ -181,7 +184,7 @@ pub fn render_preview(sp: &Speaker, editor: &ConsonantEditor, morae: &[Mora], op
 pub fn render_line(sp: &Speaker, editor: &ConsonantEditor, index: usize, morae: &[Mora], opts: &BatchOptions) -> Result<LineResult, String> {
     let items = build_items(morae)?;
     let (score, slots, total) = build_sequence(&items, &opts.mora);
-    let ropts = RenderOptions { sample_rate: opts.sample_rate, noise_seed: opts.noise_seed + index as u64, geometry_stride: opts.geometry_stride, speaker_geometry: opts.speaker_geometry, ..RenderOptions::default() };
+    let ropts = RenderOptions { sample_rate: opts.sample_rate, noise_seed: opts.noise_seed + index as u64, geometry_stride: opts.geometry_stride, speaker_geometry: opts.speaker_geometry, voice: opts.voice, ..RenderOptions::default() };
     let r = render_score(sp, editor, &score, &ropts);
 
     // Level: the mean steady-vowel RMS of the line is brought to the target.
@@ -517,6 +520,36 @@ mod tests {
         let vowel = rms(at(e.offset + e.consonant + 40.0), at(e.offset + e.consonant + 80.0));
         println!("closure rms {closure:.0}, vowel rms {vowel:.0}");
         assert!(closure > 0.03 * vowel, "no murmur: closure {closure} vs vowel {vowel}");
+    }
+
+    #[test]
+    fn the_designed_voice_changes_the_sound_and_keeps_the_oto() {
+        let sp = Speaker::from_xml(JD3).unwrap();
+        let ed = ConsonantEditor::from_speaker(&sp).unwrap();
+        let morae = split_morae("あかさ").unwrap();
+        let modal = render_line(&sp, &ed, 0, &morae, &BatchOptions::default()).unwrap();
+        // The default voice is the modal voice, explicitly spelled out.
+        let explicit = BatchOptions { voice: VoiceDesign::default(), ..BatchOptions::default() };
+        assert_eq!(render_line(&sp, &ed, 0, &morae, &explicit).unwrap().wav, modal.wav);
+        for voice in [
+            VoiceDesign { phonation: -1.0, aspiration_db: -30.0, ..VoiceDesign::default() },
+            VoiceDesign { phonation: 1.0, aspiration_db: 0.0, ..VoiceDesign::default() },
+            VoiceDesign { flutter: 90.0, double_pulsing: 0.6, pulse_skewness: 0.3, ..VoiceDesign::default() },
+        ] {
+            let o = BatchOptions { voice, ..BatchOptions::default() };
+            let r = render_line(&sp, &ed, 0, &morae, &o).unwrap();
+            assert_ne!(r.wav, modal.wav, "voice {voice:?} did not change the sound");
+            assert_eq!(r.entries.len(), modal.entries.len());
+            let total_ms = (r.wav.len() as f64 - 44.0) / 2.0 / 44.1;
+            for e in &r.entries {
+                assert!(e.overlap < e.preutterance && e.preutterance < e.consonant, "{voice:?} {e:?}");
+                assert!(e.cutoff < 0.0 && e.offset - e.cutoff <= total_ms + 1.0, "{voice:?} {e:?}");
+            }
+            // Still a voiced, audible recording, not silence or clipping.
+            let samples: Vec<f64> = r.wav[44..].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f64 / 32768.0).collect();
+            let rms = (samples.iter().map(|v| v * v).sum::<f64>() / samples.len() as f64).sqrt();
+            assert!(rms > 0.01, "voice {voice:?} is nearly silent: rms {rms}");
+        }
     }
 
     #[test]
