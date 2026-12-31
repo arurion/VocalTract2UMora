@@ -271,12 +271,15 @@ mod oto_event_tests {
     }
 
     #[test]
-    fn voiceless_consonants_have_a_longer_consonant_part_than_voiced_ones() {
-        let k = mora_events("k", "a").1;
-        let g = mora_events("g", "a").1;
-        println!("k pre {:.0} ms, g pre {:.0} ms", k.preutterance, g.preutterance);
-        assert!(k.preutterance > g.preutterance, "aspiration makes /k/ longer than /g/");
+    fn a_voiceless_stop_reaches_the_vowel_quickly_after_the_burst() {
+        // Reference recordings reach full vowel level ~30 ms after the release. The closure
+        // itself is silent, so this is measured from the first sound (the burst).
+        let (ke, k, _) = mora_events("k", "a");
+        let part_ms = (ke.vowel_onset_s - ke.sound_s) * 1000.0;
+        println!("k burst-to-vowel {part_ms:.0} ms (pre {:.0})", k.preutterance);
+        assert!(part_ms < 60.0, "slow attack after the burst: {part_ms} ms");
     }
+
 
     #[test]
     fn a_fricative_starts_with_noise_long_before_voicing() {

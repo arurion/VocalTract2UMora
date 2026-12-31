@@ -622,6 +622,29 @@ mod tests {
         assert!(rest < 0.05 * vowel, "the rest is not silent: {rest} vs {vowel}");
     }
 
+    #[test]
+    fn vowel_attack_after_voiceless_consonants_is_not_slow() {
+        // Reference recordings reach full vowel level ~30 ms after the release; a slow
+        // glottis return used to take ~90 ms, which reads as mushy articulation.
+        let sp = Speaker::from_xml(JD3).unwrap();
+        let ed = ConsonantEditor::from_speaker(&sp).unwrap();
+        let o = BatchOptions::default();
+        let line = render_line(&sp, &ed, 0, &split_morae("あかさは").unwrap(), &o).unwrap();
+        let samples: Vec<f64> = line.wav[44..].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f64).collect();
+        let rms = |a_s: f64, b_s: f64| { let (a, b) = ((a_s * 44100.0) as usize, ((b_s * 44100.0) as usize).min(samples.len())); (samples[a..b].iter().map(|v| v * v).sum::<f64>() / (b - a) as f64).sqrt() };
+        // Consonant ends: か 0.57 s, さ 1.12 s, は 1.64 s (lead 0.05, vowel hold 0.40).
+        for end in [0.57, 1.12, 1.64] {
+            let (attack, steady) = (rms(end + 0.03, end + 0.05), rms(end + 0.20, end + 0.30));
+            println!("end {end}: attack {attack:.0} steady {steady:.0}");
+            assert!(attack > 0.45 * steady, "slow attack after {end} s: {attack} vs {steady}");
+        }
+        // Frication must stand up against the vowel (reference: ~13 dB below for は).
+        let (sa, ha, vowel) = (rms(1.04, 1.10), rms(1.57, 1.62), rms(0.75, 0.90));
+        println!("frication さ {sa:.0} は {ha:.0} vowel {vowel:.0}");
+        assert!(sa > 0.08 * vowel, "さ frication too weak: {sa} vs {vowel}");
+        assert!(ha > 0.08 * vowel, "は frication too weak: {ha} vs {vowel}");
+    }
+
     fn aliases(style: OtoStyle, text: &str) -> (Vec<OtoEntry>, f64) {
         let sp = Speaker::from_xml(JD3).unwrap();
         let ed = ConsonantEditor::from_speaker(&sp).unwrap();
