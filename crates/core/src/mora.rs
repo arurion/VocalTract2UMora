@@ -147,9 +147,13 @@ impl Default for MoraOptions {
 }
 
 const TAU_CLOSURE: f64 = 0.006;
-const TAU_FRICATIVE: f64 = 0.008;
-const TAU_VOWEL: f64 = 0.012;
-const TAU_GLOTTIS: f64 = 0.012;
+const TAU_FRICATIVE: f64 = 0.004;
+const TAU_VOWEL: f64 = 0.005;
+/// Fast: the fold oscillation needs time to build up after a voiceless consonant, so a slow
+/// glottis return makes the vowel attack drag (measured ~90 ms to full level, against ~30 ms
+/// in a reference recording). The glottis also starts closing before the release (see
+/// `consonant_timing`), so voicing is ready when the consonant lets go.
+const TAU_GLOTTIS: f64 = 0.004;
 pub const TAIL_S: f64 = 0.05;
 
 /// One mora of a sequence.
@@ -175,12 +179,12 @@ pub struct Slot {
 /// (duration of the consonant gestures, time up to which the glottis stays open) by manner.
 fn consonant_timing(m: Manner) -> (f64, f64) {
     match m {
-        Manner::Plosive => (0.10, 0.10),
-        Manner::Fricative => (0.15, 0.14),
-        Manner::Affricate => (0.15, 0.14),
+        Manner::Plosive => (0.10, 0.08),
+        Manner::Fricative => (0.15, 0.11),
+        Manner::Affricate => (0.15, 0.11),
         Manner::Tap => (0.03, 0.0),
         Manner::Glide => (0.06, 0.0),
-        Manner::Glottal => (0.12, 0.11),
+        Manner::Glottal => (0.12, 0.09),
         Manner::Nasal => (0.10, 0.0),
         Manner::None => (0.02, 0.0),
         Manner::Rest => (0.0, 0.0),

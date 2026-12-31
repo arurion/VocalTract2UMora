@@ -54,7 +54,7 @@ pub const CONTROL_RANGES: [(&str, Range); 11] = [
     ("double_pulsing", Range { min: 0.0, max: 1.0 }),
     ("pulse_skewness", Range { min: -0.5, max: 0.5 }),
     ("flutter", Range { min: 0.0, max: 100.0 }),
-    ("aspiration_db", Range { min: -40.0, max: 0.0 }),
+    ("aspiration_db", Range { min: -40.0, max: 20.0 }),
 ];
 
 impl Default for Control {

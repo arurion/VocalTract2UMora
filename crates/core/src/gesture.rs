@@ -268,7 +268,10 @@ impl GestureScore {
         for g in &self.sequences[gt::GLOTTAL_SHAPE] {
             let shape = sp.glottis_shape(&g.s_val);
             for k in 2..GLOTTIS_PARAM_NAMES.len() {
-                let value = shape.and_then(|s| s.get(GLOTTIS_PARAM_NAMES[k])).unwrap_or(neutral_values[k]);
+                let mut value = shape.and_then(|s| s.get(GLOTTIS_PARAM_NAMES[k])).unwrap_or(neutral_values[k]);
+                // The speaker file gives /h/ the same aspiration level as modal voicing, which
+                // leaves it ~30 dB under the vowel; a reference recording has it ~13 dB under.
+                if g.s_val == "h" && k == 10 { value = 12.0; }
                 targets[k].push(Target { duration: g.duration_s, value, tau_s: g.tau_s, slope: 0.0 });
             }
         }
