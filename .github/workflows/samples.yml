@@ -1,0 +1,23 @@
+name: Listening samples
+
+on:
+  push:
+    branches: [ci/listening-samples]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  samples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Generate preset WAVs and a hybrid voicebank
+        run: cargo run --release -p vt2umora-core --example voice_samples -- samples
+      - uses: actions/upload-artifact@v4
+        with:
+          name: listening-samples
+          path: samples/
