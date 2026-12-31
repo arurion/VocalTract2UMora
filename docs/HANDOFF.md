@@ -21,7 +21,7 @@
 
 | 要件 | 状態 | どこ |
 |---|---|---|
-| ① LF 声門波(声質エディタ) | 完成 | core `lf.rs` `fft.rs` / web `voice-view.ts` |
+| ① 声質エディタ | LF 声門波は参考プレビュー。**作る声の設計(発声 pressed〜breathy の補間・息漏れ・揺らぎ・かすれ・パルスの歪み)は合成に接続済み**で、スクラブと書き出しに効く。既定値は modal そのもので、既定の音は不変。プリセット4種、localStorage 保存。**聴感は未確認** | core `glottis.rs`(`VoiceDesign`)`gesture.rs` / web `voice-view.ts` `voice-store.ts` |
 | ② 話者ジオメトリ(骨格エディタ) | 完成。**声道長・口腔の割合・鼻腔容積が音声合成に効く**(基準と同じ値、つまり `VocalTract::reference_geometry` の正確な値なら音は不変。画面表示の丸め値 16.8 cm は不変ではない)。話者ファイル(.speaker)の読み込み UI あり(#35)。**声門の静的パラメータの連動は PR #50(未マージ、聴感待ち)** | core `geometry.rs` `tube.rs`(`apply_geometry`)/ web `geometry-view.ts` `geometry-store.ts` |
 | ③ 3 点コーナー母音補間(子音エディタ) | 完成。基準形状 /aCa/ /iCi/ /uCu/ の編集、母音三角形での補間、(子音 × 母音)の手動上書き、JSON 入出力、保存。**編集は音源生成とプレビューに効く** | core `consonant.rs` / wasm `ConsonantModel` / web `consonant-view.ts` |
 | ④ スクラブ・プレビュー | 完成。矢状断面(舌と口蓋の接触を光らせる)、最小断面積(閉鎖の帯)、声門の開き、モーラの帯、再生 | core `render.rs` `batch.rs`(`render_preview`)/ web `scrub-view.ts` |
@@ -119,7 +119,7 @@
 | ファイル | 役割 |
 |---|---|
 | `main.ts` `controls.ts` `plots.ts` `style.css` `capabilities.ts` | 画面の枠(サイドバー・ドロワー)、スライダー・セグメント等の部品、LF・声道の描画、スタイル、実行モードの判定 |
-| `voice-view.ts` | ① 声質エディタ |
+| `voice-view.ts` `voice-store.ts` | ① 声質エディタ。作る声(`VoiceDesign`)の保存と、ワーカーへの受け渡し(`voiceForSynth`)。LF 波形は参考プレビューで合成には効かない |
 | `geometry-view.ts` `geometry.ts` `geometry-store.ts` `speaker-store.ts` | ② 骨格エディタ。値の保存、基準ジオメトリ、「声への反映」の説明。**`speaker-store.ts` が話者ファイル(.speaker)の読み込み・保存・変更通知を持つ**(#35)。話者が変わると `consonant-store` がモデルを作り直すので、**子音ビューは `onSpeakerChange` で取り直す必要がある**(解放済みの Wasm オブジェクトを使わない) |
 | `consonant-view.ts` `consonant-store.ts` `shape-plots.ts` | ③ 子音エディタ。モデルは `consonant-store`(localStorage に保存、ワーカーへ状態を渡す) |
 | `scrub-view.ts` `scrub-plots.ts` `preview-worker.ts` `preview-types.ts` | ④ スクラブ。描画はワーカーで |
