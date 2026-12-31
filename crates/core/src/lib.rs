@@ -10,6 +10,7 @@
 pub mod batch;
 pub mod consonant;
 pub mod fft;
+pub mod frq;
 pub mod geom;
 pub mod gesture;
 pub mod geometry;
