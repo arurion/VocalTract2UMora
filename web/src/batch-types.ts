@@ -21,5 +21,5 @@ export type ToWorker =
 
 export type FromWorker =
   | { type: "ready" }
-  | { type: "done"; id: number; name: string; wav: Uint8Array; crc32: number; aliases: string[]; times: number[][] }
+  | { type: "done"; id: number; name: string; wav: Uint8Array; crc32: number; frq: Uint8Array; frqCrc32: number; aliases: string[]; times: number[][] }
   | { type: "fail"; id: number; message: string };
